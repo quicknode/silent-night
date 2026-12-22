@@ -1,0 +1,622 @@
+/* ==========================================================================
+   Silent Night: page and HUD
+   --------------------------------------------------------------------------
+   The scene is one canvas. The HUD is DOM so text stays crisp and selectable.
+   Tokens, tags, board, card, flag and apron are lifted from
+   design/styleframe.html and made responsive: the HUD has its own scale
+   factor, max(0.88, stage scale), and is laid out from the edges.
+
+   Motion recipes adapted from transitions.dev (Jakub Antalik), retuned to
+   the paper look. Each use is marked "transitions.dev".
+   ========================================================================== */
+@font-face { font-family: "Fraunces"; src: url("/fonts/fraunces-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Fraunces"; src: url("/fonts/fraunces-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: block; }
+@font-face { font-family: "Jost"; src: url("/fonts/jost-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: "DM Mono"; src: url("/fonts/dm-mono-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+
+:root {
+  --ink: #060918; --card: #0B1026; --lift: #141B3A;
+  --foil: #E3BA6A; --cream: #F3EAD3; --mist: #93A8CC;
+  --gold: #FFD480; --ember: #FF9550; --red: #FF6E58;
+  --up: #8ED6A6; --down: #F0846C; --cranberry: #B5323B; --qn: #6CFF75;
+  --serif: "Fraunces", "Iowan Old Style", Georgia, serif;
+  --sans: "Jost", "Avenir Next", system-ui, sans-serif;
+  --mono: "DM Mono", ui-monospace, Menlo, monospace;
+  /* transitions.dev timing tokens, slowed and softened for paper */
+  --digit-dur: 420ms; --digit-distance: 7px; --digit-stagger: 60ms; --digit-ease: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --toast-open: 320ms; --toast-close: 220ms; --toast-distance: 8px; --toast-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --stagger-dur: 380ms; --stagger-distance: 7px; --stagger-stagger: 90ms; --stagger-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tt-in-dur: 180ms; --tt-out-dur: 120ms; --tt-delay: 60ms; --tt-scale: 0.96;
+  --toggle-dur: 380ms; --toggle-ease: cubic-bezier(0.22, 1, 0.36, 1); --toggle-travel: 14px; --toggle-ov1: 2px; --toggle-ov2: 1px;
+  --badge-pop-dur: 300ms; --badge-pop-ease: cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+
+/* G9: the safe-area insets. main.js reads them through a probe (.inset-probe) and lays the stage out around them. */
+:root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); }
+.inset-probe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+
+/* The page behind the box is the same mat board as the frame (hud.js sets --grain on the body), so a
+   screen wider or narrower than the box shows a wide mat and no seam. */
+html, body { margin: 0; height: 100%; height: 100dvh; background: #0D1021; background-image: var(--grain); overflow: hidden; overscroll-behavior: none; }
+body { touch-action: none; -webkit-tap-highlight-color: transparent; }
+/* --rise (phone): the stage moves up so the house whose card is open clears the sheet. The title is on the
+   stage and goes with it; the tagline, which would be left alone over the houses, steps back. */
+#hud .tagline { transition: opacity 200ms linear; }
+#hud.lifted .tagline { opacity: 0; }
+#hud.phone.lifted .hang.s { opacity: 0; transition: opacity 200ms linear; }   /* the two tags go with it, so a raised house is not under them */
+@media (prefers-reduced-motion: reduce) { #hud .tagline { transition: none; } }
+#stage { position: fixed; left: 0; bottom: 0; display: block; touch-action: none; cursor: default; translate: 0 calc(-1 * var(--rise, 0px));
+  transition: opacity 200ms linear, translate 280ms cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { #stage { transition: none; } }
+#stage.swap { opacity: 0; }
+/* Leaving a room (main.js leaveVillage): a still of the village that was on stage, laid over the stage, which is
+   already unlit underneath, and faded out in 400 ms. Lights, puffs and presents go out together; nothing pops. */
+#stage-ghost { position: fixed; left: 0; bottom: 0; display: none; pointer-events: none; translate: 0 calc(-1 * var(--rise, 0px)); opacity: 1; }
+#stage-ghost.is-on { display: block; }
+#stage-ghost.is-out { opacity: 0; transition: opacity 400ms linear; }
+/* inside another page's frame the app does not start (main.js): a plain note, nothing else */
+html.framed #stage { display: none; }
+html.framed #hud { position: fixed; inset: 0; width: auto; height: auto; transform: none; display: flex; align-items: center; justify-content: center; }
+.framed-note { pointer-events: auto; max-width: 300px; padding: 18px 20px; text-align: center; font: 500 15px/1.4 system-ui, sans-serif; color: #F3EAD3; }
+.framed-note p { margin: 0 0 12px; }
+.framed-note a { display: inline-block; min-height: 24px; padding: 4px 2px; color: #E3BA6A; text-underline-offset: 3px; }
+.framed-note a:focus-visible { outline: 2px solid #E3BA6A; outline-offset: 3px; }
+#stage.resting { opacity: .42; }                            /* the page has let go of the relay: what is drawn is no longer live */
+/* read by assistive tech, not drawn */
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#stage.grab { cursor: grab; } #stage.grabbing { cursor: grabbing; } #stage.point { cursor: pointer; }
+
+/* HUD root: laid out in HUD units (viewport px / --k) and scaled once */
+#hud { position: fixed; left: 0; top: 0; width: calc(100vw / var(--k, 1)); height: calc(100vh / var(--k, 1)); transform: scale(var(--k, 1)); transform-origin: 0 0;
+  pointer-events: none; font-family: var(--sans); color: var(--cream); -webkit-font-smoothing: antialiased; font-variant-numeric: lining-nums tabular-nums;
+  --tagw: 160px; --tagpitch: 172px; --boardw: 310px; --cardw: 322px; --edge: 58px; }
+#hud.md { --tagw: 150px; --tagpitch: 160px; --boardw: 276px; --cardw: 290px; --edge: 50px; }
+#hud .label { display: block; font: 600 10px/1 var(--sans); letter-spacing: .17em; text-transform: uppercase; color: var(--mist); }
+#hud .up { color: var(--up); } #hud .down { color: var(--down); }
+#hud :focus-visible { outline: 1.5px solid var(--foil); outline-offset: 3px; }
+#hud .search input:focus-visible { outline: 0; }            /* the field's own foil underline brightens instead */
+.search:focus-within { border-bottom-color: rgba(227,186,106,.95); }
+
+/* the three-second read */
+.tagline { position: absolute; left: var(--tx, 84px); top: var(--ty, 150px); margin: 0; font: italic 500 19.5px/1.44 var(--serif); color: rgba(243,234,211,.95);
+  text-shadow: 0 1px 2px rgba(2,5,20,.95), 0 0 16px rgba(6,12,40,.85); }
+/* live mode: what the wallets in these houses have been through this year */
+.history { position: absolute; left: var(--tx, 84px); top: calc(var(--ty, 150px) + 63px); margin: 0; font: 500 12.5px/1.3 var(--sans); color: var(--mist); white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(2,5,20,.95), 0 0 12px rgba(6,12,40,.9); }
+.history[hidden] { display: none; }
+
+/* anything hanging from the mat */
+.hang { position: absolute; top: var(--hangtop, 22px); transform-origin: 50% 0; will-change: transform; }
+.hang .thread { position: absolute; top: 0; width: 1px; height: calc(var(--len) + 10px); background: linear-gradient(rgba(236,240,250,.22), rgba(236,240,250,.62)); }
+.tag { margin-top: var(--len); filter: drop-shadow(0 8px 10px rgba(1,3,12,.62)) drop-shadow(0 1.5px 1.5px rgba(1,3,12,.9)); }
+.tag-face { position: relative; background-color: var(--card);
+  background-image: var(--grain), linear-gradient(180deg, rgba(64,90,170,.22), rgba(64,90,170,0) 60%);
+  box-shadow: inset 0 1.5px 0 rgba(196,216,255,.2), inset 1px 0 0 rgba(196,216,255,.07), inset 0 -1.5px 0 rgba(0,0,0,.55);
+  /* hand-cut: chamfered shoulders, nothing quite square */
+  clip-path: polygon(11px .4px, calc(100% - 12px) 0, 100% 11px, calc(100% - .5px) calc(100% - .6px), .5px 100%, 0 12px); }
+.tag-face.one-eye::before, .tag-face.two-eye::before, .tag-face.two-eye::after {
+  content: ""; position: absolute; top: 7px; left: 50%; width: 7px; height: 7px; margin-left: -5px; border-radius: 50%;
+  border: 1.5px solid rgba(227,186,106,.78); background: #02030a; }
+.tag-face.two-eye::before { left: 26px; } .tag-face.two-eye::after { left: auto; right: 21px; }
+
+/* stat tags */
+.hang.s { width: var(--tagw); right: calc(var(--edge) + var(--i) * var(--tagpitch)); }
+.hang.s .thread { left: 50%; }
+.stat .tag-face { padding: 24px 10px 13px; text-align: center; }
+.stat .label { letter-spacing: .13em; white-space: nowrap; }
+#hud .stat .label.long { letter-spacing: .05em; }   /* "Liquidated since start" is 22 characters: at the usual tracking it is as wide as its tag */
+#hud.md .stat .label { font-size: 10.3px; letter-spacing: .06em; }
+.stat .value { display: block; margin-top: 9px; font: 600 29px/1 var(--serif); letter-spacing: -.01em; color: var(--cream); transition: color 600ms linear; }
+#hud.md .stat .value { font-size: 26px; }
+.stat .value.gold { color: var(--gold); text-shadow: 0 0 18px rgba(255,180,80,.45); }
+.stat .value.alert { color: var(--red); }
+
+
+/* closest to dark */
+.hang.b { width: var(--boardw); right: calc(var(--edge) - 4px); }
+.hang.b .thread:first-child { left: 26px; } .hang.b .thread:nth-child(2) { right: 25px; }
+.board .tag-face { padding: 26px 18px 12px; }
+.board h2 { margin: 0; font: italic 600 23px/1 var(--serif); color: var(--cream); }
+.board .sub { margin: 7px 0 11px; font: 600 10px/1 var(--sans); letter-spacing: .17em; text-transform: uppercase; color: var(--mist); }
+.board ol { list-style: none; margin: 0; padding: 0; }
+.board li { position: relative; display: grid; grid-template-columns: 20px 1fr auto; align-items: center; padding: 9px 0 9px; border-top: 1px solid rgba(227,186,106,.2); cursor: pointer; pointer-events: auto; }
+/* the whole row is one button: what a keyboard lands on and a screen reader reads */
+.board li .open { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: none; border: 0; cursor: pointer; }
+#hud .board li .open:focus-visible { outline-offset: -1px; }
+.board li.none { display: block; cursor: default; font: italic 400 14px/1.3 var(--serif); color: var(--mist); }
+.board .rank { font: italic 500 15px/1 var(--serif); color: var(--foil); }
+.board .who { min-width: 0; }
+.board .who b { display: block; font: 500 14.5px/1.1 var(--sans); color: var(--cream); letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board .who em { display: block; margin-top: 4px; font: 400 11.5px/1 var(--sans); font-style: normal; color: var(--mist); white-space: nowrap; }
+.board .pct { text-align: right; }
+.board .pct b { display: block; font: 600 19px/1 var(--serif); color: var(--gold); }
+.board li.danger .pct b { color: var(--ember); } .board li.critical .pct b { color: var(--red); } .board li.calm .pct b { color: var(--cream); }
+/* transitions.dev "number pop-in": a row that just entered the list rises into place */
+.board li.is-new .who, .board li.is-new .pct { animation: digit-pop var(--digit-dur) var(--digit-ease) both; }
+.board li.is-new .pct { animation-delay: var(--digit-stagger); }
+@keyframes digit-pop { 0% { transform: translateY(var(--digit-distance)); opacity: 0; } 100% { transform: translateY(0); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .board li.is-new .who, .board li.is-new .pct, .big b.is-new { animation: none !important; } }
+
+/* a row of bulbs: light left before liquidation */
+.bulbs { display: inline-flex; gap: 3px; margin-top: 6px; }
+.bulbs i { width: 5.5px; height: 5.5px; border-radius: 50%; background: #1C2548; box-shadow: inset 0 0 0 .5px rgba(150,170,220,.25); }
+.bulbs i.on { background: var(--gold); box-shadow: 0 0 6px rgba(255,186,90,.9); }
+.bulbs.danger i.on { background: var(--ember); box-shadow: 0 0 6px rgba(255,120,50,.9); }
+.bulbs.critical i.on { background: var(--red); box-shadow: 0 0 7px rgba(255,80,60,1); }
+
+/* hover card: docked, tied to its house by a thread drawn on the canvas */
+.hang.c { left: 62px; width: var(--cardw); --len: 232px; }
+#hud.md .hang.c { left: 52px; --len: 196px; }
+.hang.c .thread { left: 50%; }
+/* transitions.dev "toast": the card drops a little and sharpens as it arrives, leaves quicker than it came */
+.hang.c { opacity: 0; translate: 0 calc(-1 * var(--toast-distance)); transition: opacity var(--toast-close) var(--toast-ease), translate var(--toast-close) var(--toast-ease); }
+.hang.c.is-open { opacity: 1; translate: 0 0; transition: opacity var(--toast-open) var(--toast-ease), translate var(--toast-open) var(--toast-ease); }
+.card { pointer-events: none; }
+.hang.c.pinned .card { pointer-events: auto; }
+.card .tag-face { padding: 27px 20px 14px; }
+.card h3 { margin: 0; font: 600 25px/1.05 var(--serif); letter-spacing: -.005em; color: var(--cream); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .addr { margin: 6px 0 0; font: 400 11.5px/1 var(--mono); color: var(--mist); user-select: all; }
+.card .addr.full { font-size: 11px; letter-spacing: 0; width: 21ch; word-break: break-all; line-height: 1.35; }   /* two lines of 21 characters */
+.card section { margin-top: 13px; padding-top: 12px; border-top: 1px solid rgba(227,186,106,.22); }
+.card .big { display: flex; align-items: baseline; gap: 10px; margin-top: 7px; }
+.card .big b { font: 600 38px/1 var(--serif); letter-spacing: -.02em; color: var(--gold); }
+.card .big b.is-new { display: inline-block; animation: digit-pop var(--digit-dur) var(--digit-ease) both; }
+.card .big i { font: italic 400 15px/1 var(--serif); color: rgba(243,234,211,.8); }
+.card .dist.danger .big b { color: var(--ember); } .card .dist.critical .big b { color: var(--red); } .card .dist.calm .big b { color: var(--gold); }
+.card .dist.dark .big b { color: var(--mist); }
+.card .dist .bulbs { gap: 5px; margin-top: 10px; } .card .dist .bulbs i { width: 8px; height: 8px; }
+.card .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card .pair b { display: block; margin-top: 7px; font: 600 20px/1 var(--serif); color: var(--cream); }
+.card .pair b.up { color: var(--up); } .card .pair b.down { color: var(--down); }
+.card table { width: 100%; border-collapse: collapse; }
+.card th { padding: 0 0 7px; text-align: left; font: 600 10px/1 var(--sans); letter-spacing: .17em; text-transform: uppercase; color: var(--mist); }
+.card td { padding: 3.5px 0; font: 400 13px/1.2 var(--sans); color: rgba(243,234,211,.92); }
+.card td b { font-weight: 600; } .card td.long { color: var(--up); } .card td.short { color: var(--down); }
+.card th:last-child, .card td:last-child { text-align: right; }
+.card .more { margin: 6px 0 0; font: italic 400 12px/1 var(--serif); color: var(--mist); }
+.card footer { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(227,186,106,.22); font: 400 12px/1 var(--sans); color: var(--mist); }
+.card .stop.yes { color: var(--cream); }
+.card .wreath { display: inline-block; width: 9px; height: 9px; margin-right: 7px; vertical-align: -2px; border-radius: 50%; border: 2.5px solid #2F7A5C; box-shadow: 0 3px 0 -1.5px #C6363F; opacity: .45; }
+.card .stop.yes .wreath { opacity: 1; }
+.card .stop.unknown .wreath { border-style: dashed; border-color: var(--mist); box-shadow: none; }
+/* transitions.dev "notification badge": the pin pops onto a card that has been pinned */
+.card .pin { position: absolute; top: 9px; right: 16px; display: flex; align-items: center; gap: 6px; font: 600 9px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--foil);
+  transform: scale(0); opacity: 0; transform-origin: 100% 50%; transition: transform var(--badge-pop-dur) var(--badge-pop-ease), opacity 160ms linear; }
+.card .pin::before { content: ""; width: 6px; height: 6px; background: var(--foil); transform: rotate(45deg); }
+.hang.c.pinned .pin { transform: scale(1); opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .card .pin, .hang.c { transition: none !important; } }
+
+/* the liquidation, called out where it happens */
+.flag { position: absolute; left: 0; top: 0; z-index: 5; will-change: translate, opacity; transform: translate(-50%, -100%) rotate(-1.6deg); padding: 6px 21px 7px 10px; background-color: var(--cranberry); background-image: var(--grain);
+  clip-path: polygon(0 .5px, 100% 0, calc(100% - 11px) 50%, 100% 100%, .5px calc(100% - .5px)); white-space: nowrap; color: var(--cream);
+  filter: drop-shadow(0 5px 6px rgba(1,3,12,.6)); opacity: 0; transition: opacity 260ms linear; }
+/* in fast, so the frame at half a second already reads; out at the slower pace */
+.flag.is-shown { opacity: 1; transition-duration: 110ms; }
+.flag b { font: 600 9.5px/1 var(--sans); letter-spacing: .2em; text-transform: uppercase; }
+.flag span { margin-top: 4px; font: 500 12px/1 var(--sans); }
+/* transitions.dev "texts reveal": headline first, the detail a beat later */
+.flag b, .flag span { display: block; opacity: 0; transform: translateY(var(--stagger-distance));
+  transition: opacity var(--stagger-dur) var(--stagger-ease), transform var(--stagger-dur) var(--stagger-ease); }
+.flag span { transition-delay: var(--stagger-stagger); }
+.flag.is-shown b, .flag.is-shown span { opacity: 1; transform: translateY(0); transition-duration: 190ms; }
+.flag.is-shown span { transition-delay: 40ms; }
+@media (prefers-reduced-motion: reduce) { .flag b, .flag span { transition: none !important; } }
+
+/* status tag: seeding, unreachable, simulated. transitions.dev "toast" */
+.status { position: absolute; left: 50%; top: 34px; translate: -50% calc(-1 * var(--toast-distance)); opacity: 0; white-space: nowrap;
+  padding: 8px 18px 9px 16px; background-color: var(--card); background-image: var(--grain); color: var(--cream); font: italic 500 15px/1 var(--serif);
+  clip-path: polygon(8px 0, calc(100% - 8px) .5px, 100% 50%, calc(100% - 8px) 100%, 8px calc(100% - .5px), 0 50%);
+  filter: drop-shadow(0 6px 8px rgba(1,3,12,.6)); transition: opacity var(--toast-close) var(--toast-ease), translate var(--toast-close) var(--toast-ease); }
+.status.is-open { opacity: 1; translate: -50% 0; transition: opacity var(--toast-open) var(--toast-ease), translate var(--toast-open) var(--toast-ease); }
+.status small { margin-left: 10px; font: 600 9.5px/1 var(--sans); font-style: normal; letter-spacing: .16em; text-transform: uppercase; color: var(--mist); }
+.status.warn { color: var(--gold); }
+/* the mode tag: "Simulated market", or "Live from Hyperliquid" with its pace and a cream dot */
+.simtag { position: absolute; left: var(--tx, 84px); top: calc(var(--ty, 150px) + 66px); padding: 5px 14px 6px 10px; background-color: var(--lift); background-image: var(--grain);
+  font: 600 9.5px/1 var(--sans); letter-spacing: .18em; text-transform: uppercase; color: var(--mist); white-space: nowrap;
+  clip-path: polygon(0 0, 100% .5px, calc(100% - 7px) 50%, 100% 100%, .5px calc(100% - .5px)); display: none; }
+.simtag.is-on { display: block; }
+.simtag .dot { display: none; width: 5px; height: 5px; margin-right: 8px; vertical-align: 1px; border-radius: 50%; background: var(--cream); }
+.simtag.live .dot { display: inline-block; }
+.simtag.live { color: rgba(243,234,211,.86); }
+.simtag.test { color: var(--gold); }
+#hud.has-history .simtag { top: calc(var(--ty, 150px) + 90px); }
+@media (prefers-reduced-motion: reduce) { .status { transition: none !important; } }
+
+/* resting: the page closed its connection after a long time without input */
+.rest { position: absolute; left: 50%; top: 40%; translate: -50% -50%; width: 340px; max-width: calc(100% - 40px); text-align: center; pointer-events: none;
+  filter: drop-shadow(0 10px 14px rgba(1,3,12,.7)) drop-shadow(0 1.5px 1.5px rgba(1,3,12,.9)); }
+.rest[hidden] { display: none; }
+/* everything that showed live figures dims with the stage: it holds its last reading, and that is no longer live */
+#hud .hang.s, #hud .hang.b, #hud .ticker, #hud .footlights { transition: opacity 200ms linear; }
+#hud.resting .hang.s, #hud.resting .hang.b, #hud.resting .ticker, #hud.resting .sheet, #hud.resting .footlights, #hud.resting .history { opacity: .42; }
+.rest .tag-face { padding: 32px 26px 24px; }
+.rest h2 { margin: 0; font: italic 600 25px/1.1 var(--serif); color: var(--cream); }
+.rest p { margin: 11px 0 0; font: 400 14.5px/1.4 var(--sans); color: var(--mist); }
+
+/* reduced motion: no HUD transition or animation at all, the footlight shells included */
+@media (prefers-reduced-motion: reduce) { #stage, #hud, #hud *, #hud *::before, #hud *::after { transition: none !important; animation: none !important; } }
+/* ?awake=1 is in effect: a small note under the status tag, with the way out. Its buttons are 28 HUD px (24 px at the smallest scale). */
+.awake { position: absolute; left: 50%; top: 74px; translate: -50% 0; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 14px; white-space: nowrap; pointer-events: auto;
+  background-color: var(--lift); background-image: var(--grain); color: var(--cream); font: 400 12.5px/1 var(--sans);
+  clip-path: polygon(7px 0, 100% .5px, calc(100% - .5px) calc(100% - 6px), calc(100% - 7px) 100%, 0 calc(100% - .5px), .5px 6px); filter: drop-shadow(0 6px 8px rgba(1,3,12,.6)); z-index: 4; }
+.awake[hidden] { display: none; }
+.awake span { margin-right: 6px; }
+.awake button { min-width: 28px; min-height: 28px; padding: 0 8px; background: none; border: 0; cursor: pointer; color: var(--foil); font: 600 9.5px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; }
+.awake button.hide { padding: 0; font: 400 17px/1 var(--sans); letter-spacing: 0; color: var(--mist); }
+.awake button:hover { color: var(--cream); }
+#hud.phone .awake { top: 46%; max-width: calc(100% - 24px); white-space: normal; padding: 6px 4px 6px 12px; line-height: 1.3; }
+#hud.short .awake { top: 46px; }
+
+/* The top right corner of the box: controls from other files are mounted here (hud.mount('corner', el)).
+   The row sits on the mat, above the stat tags' threads; it is empty until something is mounted. */
+.corner { position: absolute; top: 6px; right: 10px; z-index: 6; display: flex; flex-direction: row-reverse; align-items: center; gap: 6px; pointer-events: none; }
+.corner > * { pointer-events: auto; }
+/* what such a control opens: a layer over the whole box (hud.mount('panel', el)) */
+.panels { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.panels > * { pointer-events: auto; }
+
+/* ?motion=less: the same as prefers-reduced-motion for the HUD, whatever the system setting is */
+html.motion-less #stage, html.motion-less #hud, html.motion-less #hud *, html.motion-less #hud *::before, html.motion-less #hud *::after { transition: none !important; animation: none !important; }
+
+/* the stage apron */
+.apron { position: absolute; left: 0; right: 0; bottom: 0; height: var(--apron, 84px); pointer-events: auto; display: flex; align-items: center; padding: 0 44px 0 46px; box-sizing: border-box; }
+.lockup { flex: 0 0 236px; display: flex; align-items: center; gap: 11px; color: rgba(243,234,211,.9); text-decoration: none; }
+#hud.md .lockup { flex-basis: 196px; }
+.lockup small { display: block; font: 600 9.5px/1 var(--sans); letter-spacing: .18em; text-transform: uppercase; color: var(--mist); }
+.lockup b { display: block; margin-top: 5px; font: 600 17px/1 var(--sans); letter-spacing: .005em; color: var(--cream); }
+
+.footlights { flex: 0 0 auto; align-self: stretch; display: flex; }
+.foot { position: relative; width: 116px; text-align: center; }
+#hud.md .foot { width: 108px; }
+.foot svg { display: block; margin: -14px auto 0; overflow: visible; }
+.foot .shell { fill: #B48D45; stroke: #F0D08A; stroke-width: 1; transition: fill 400ms linear, stroke 400ms linear, filter 400ms linear; }
+.foot .rib { fill: none; stroke: rgba(40,24,4,.55); stroke-width: 1; }
+.foot b { display: block; margin-top: 12px; font: 500 13px/1 var(--sans); color: rgba(243,234,211,.9); letter-spacing: .01em; white-space: nowrap; }
+.foot em { display: block; margin-top: 6px; font: 400 10.5px/1 var(--mono); color: var(--mist); font-style: normal; white-space: nowrap; transition: color 400ms linear; }
+#hud.md .foot b { margin-top: 10px; font-size: 12px; } #hud.md .foot em { display: none; }
+/* data just landed: the shell glints Quicknode green. The only green on screen. */
+.foot.on .shell { fill: #D9FFDC; stroke: #fff; filter: drop-shadow(0 -2px 7px rgba(108,255,117,.95)) drop-shadow(0 -6px 16px rgba(108,255,117,.5)); transition: none; }
+.foot.on em { color: var(--qn); transition: none; }
+.foot.off .shell { fill: #4A4638; stroke: #7A7460; }
+/* transitions.dev "tooltip": what the feed is, on hover or tap */
+.foot .tip { position: absolute; bottom: calc(100% + 16px); left: 50%; transform: translate(-50%, 0) scale(var(--tt-scale)); transform-origin: 50% 100%; padding: 9px 13px 10px; width: max-content; max-width: 250px;
+  background-color: var(--lift); background-image: var(--grain); color: var(--cream); font: 400 12.5px/1.35 var(--sans); text-align: left; white-space: normal;
+  clip-path: polygon(7px 0, 100% .5px, calc(100% - .5px) calc(100% - 6px), calc(100% - 7px) 100%, 0 calc(100% - .5px), .5px 6px);
+  opacity: 0; pointer-events: none; transition: opacity var(--tt-out-dur) ease, transform var(--tt-out-dur) ease; }
+.foot .tip strong { display: block; margin-bottom: 3px; font: 600 9.5px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--foil); }
+.foot:hover .tip, .foot.tipped .tip, .foot:focus-visible .tip { opacity: 1; transform: translate(-50%, 0) scale(1); transition-duration: var(--tt-in-dur); transition-delay: var(--tt-delay); }
+@media (prefers-reduced-motion: reduce) { .foot .tip { transition: none !important; } }
+
+.ticker { flex: 1 1 0; min-width: 0; margin-left: 20px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); }
+.ticker .tape { white-space: nowrap; will-change: transform; display: inline-block; }
+.ticker .item { display: inline-block; margin-right: 26px; font: 400 13.5px/1 var(--sans); color: rgba(243,234,211,.72); }
+.ticker .item.now { color: var(--cream); }
+.ticker .item b { font-weight: 600; color: var(--cream); } .ticker .item b.up { color: var(--up); } .ticker .item b.down { color: var(--down); } .ticker .item b.liq { color: var(--red); }
+.ticker .item em { margin-left: 7px; font: italic 400 12.5px/1 var(--serif); color: var(--mist); }
+.ticker .glyph { display: inline-block; width: 7px; height: 7px; margin-right: 9px; vertical-align: 1px; border-radius: 50%; background: var(--mist); }
+.ticker .gift .glyph { border-radius: 1px; background: var(--up); } .ticker .coal .glyph { background: #3A4566; box-shadow: 0 0 0 1px var(--down); }
+.ticker .liq .glyph { background: var(--red); box-shadow: 0 0 7px var(--red); } .ticker .stop .glyph { background: none; box-shadow: inset 0 0 0 2px #3F9A72; }
+.ticker .santa .glyph { border-radius: 1px; background: #DCE6F7; box-shadow: 0 0 0 1px #B5323B; }
+.card .santa-stop { margin-top: 7px; color: #DCE6F7; }
+.ticker .new .glyph { background: var(--gold); box-shadow: 0 0 7px var(--gold); } .ticker .gust .glyph { width: 11px; height: 2px; border-radius: 1px; vertical-align: 3px; }
+
+.search { position: relative; flex: 0 0 220px; margin-left: 24px; display: flex; align-items: center; gap: 9px; padding: 0 2px 8px; border-bottom: 1px solid rgba(227,186,106,.5); color: var(--foil); box-sizing: border-box; transition: flex-basis 260ms var(--toast-ease); }
+.search input { flex: 1; min-width: 0; width: 0; background: none; border: 0; outline: 0; padding: 7px 0; margin: -7px 0; font: italic 400 15px/1 var(--serif); color: var(--cream); }   /* 29 px tall to the pointer, 15 px to the layout */
+.search input::placeholder { color: rgba(147,168,204,.95); }
+.search svg { flex: none; cursor: pointer; }
+#hud.md .search { flex-basis: 24px; border-bottom-color: transparent; }
+#hud.md .search:focus-within, #hud.md .search.has-text { flex-basis: 250px; border-bottom-color: rgba(227,186,106,.5); }
+/* search results and "no match": transitions.dev "toast" */
+.search .note { position: absolute; right: 0; bottom: calc(100% + 14px); min-width: 100%; box-sizing: border-box; padding: 9px 13px 10px; background-color: var(--lift); background-image: var(--grain); color: var(--cream);
+  font: italic 400 14px/1.3 var(--serif); white-space: nowrap; opacity: 0; translate: 0 var(--toast-distance); pointer-events: none;
+  clip-path: polygon(7px 0, 100% .5px, calc(100% - .5px) calc(100% - 6px), calc(100% - 7px) 100%, 0 calc(100% - .5px), .5px 6px);
+  transition: opacity var(--toast-close) var(--toast-ease), translate var(--toast-close) var(--toast-ease); }
+.search .note.is-open { opacity: 1; translate: 0 0; transition-duration: var(--toast-open); }
+.search .note small { display: block; margin-top: 4px; font: 400 10.5px/1 var(--mono); font-style: normal; color: var(--mist); }
+
+/* Sound: one bell button. Off, the bell is foil in its ring and swings once every nine seconds, until sound
+   has been turned on once. On, ring and bell are gold and two paper notes stand beside the bell. Where
+   there is no room for the word (md and narrower, phones) the bell is alone: off, a hairline crosses it. */
+.sound { flex: 0 0 auto; margin-left: 26px; display: flex; align-items: center; gap: 10px; padding: 0; background: none; border: 0; color: var(--foil); cursor: pointer; }
+.sound .bell { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid rgba(227,186,106,.5); border-radius: 50%; }
+.sound .bell > svg:first-child { transform-origin: 50% 13%; animation: bell-swing 9s linear infinite; }
+.sound.heard .bell > svg:first-child { animation: none; }
+@keyframes bell-swing { 0%, 13.33%, 100% { rotate: 0deg; } 3.33% { rotate: 10deg; } 6.67% { rotate: -8deg; } 10% { rotate: 4deg; } }
+@media (prefers-reduced-motion: reduce) { .sound .bell > svg:first-child { animation: none !important; } }
+html.motion-less .sound .bell > svg:first-child { animation: none !important; }
+.sound .notes { display: none; position: absolute; left: calc(100% - 7px); top: -6px; color: var(--gold); }
+.sound[aria-pressed="true"] { color: var(--gold); }
+.sound[aria-pressed="true"] .bell { border-color: var(--gold); }
+.sound[aria-pressed="true"] .notes { display: block; }
+.sound span.word { font: 600 11px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; text-align: left; color: var(--foil); }
+.sound[aria-pressed="true"] span.word { color: var(--gold); margin-left: 4px; }
+#hud.md .sound span.word { display: none; }
+/* the bell alone (no word, no notes): off is the foil bell with a 1 px line across it at 45 degrees, on is gold without it */
+#hud.md .sound .notes, #hud.phone .sound .notes { display: none; }
+#hud.md .sound[aria-pressed="false"] .bell::after, #hud.phone .sound[aria-pressed="false"] .bell::after { content: ""; position: absolute; left: 50%; top: 50%; width: 1px; height: 28px; background: currentColor; translate: -50% -50%; rotate: 45deg; }
+/* the one-time invitation above the bell, in the search note's style */
+.apron > .invite { position: absolute; right: 44px; bottom: calc(100% - 14px); padding: 9px 13px 10px; background-color: var(--lift); background-image: var(--grain); color: var(--cream);
+  font: italic 400 14px/1.3 var(--serif); white-space: nowrap; opacity: 0; translate: 0 var(--toast-distance); pointer-events: none;
+  clip-path: polygon(7px 0, 100% .5px, calc(100% - .5px) calc(100% - 6px), calc(100% - 7px) 100%, 0 calc(100% - .5px), .5px 6px);
+  transition: opacity var(--toast-close) var(--toast-ease), translate var(--toast-close) var(--toast-ease); }
+.apron > .invite.is-open { opacity: 1; translate: 0 0; transition-duration: var(--toast-open); }
+#hud.tight .apron > .invite { right: 16px; }
+#hud.phone .apron > .invite { right: 14px; bottom: calc(100% + 8px); max-width: calc(100% - 28px); white-space: normal; font-size: 13px; }
+/* small desktops (under 1320 HUD px): narrower footlights and lockup, so the ticker can show a line */
+#hud.sm .lockup { flex-basis: 150px; } #hud.sm .foot { width: 86px; }
+/* while the search field is open on a small desktop, the lockup and the sound switch give it their words */
+#hud.sm .search:focus-within, #hud.sm .search.has-text { flex-basis: 170px; }
+#hud.sm .apron:has(.search:focus-within, .search.has-text) .lockup { flex-basis: 40px; }
+#hud.sm .apron:has(.search:focus-within, .search.has-text) .lockup span { display: none; }
+/* tight: a desktop layout under 1150 HUD px wide, and every short one (a phone on its side). The apron keeps
+   every control and drops its words; it is never lower than its controls. Two stat tags, so the title and
+   the tagline stay clear. */
+#hud.tight .hang.s.money { display: none; }
+#hud.tight .hang.s { right: calc(var(--edge) + (1 - var(--p)) * var(--tagpitch)); }
+#hud.tight .apron { padding: 0 16px; height: max(var(--apron), 38px); }
+#hud.tight .lockup { flex: 0 0 122px; gap: 8px; } #hud.tight .lockup small, #hud.tight .foot em { display: none; }
+/* the five product names give way only in a short layout or a box under 900 HUD units (hud.js: nofoot) */
+#hud.nofoot .foot b, #hud.nofoot .foot em { display: none; }
+#hud.tight .lockup b { display: inline; margin-top: 0; font-size: 15px; }   /* the word "Quicknode" stays beside the mark */
+/* ...except where the controls themselves would not fit beside it (hud.js fitWords): no control is ever cut */
+#hud.noword .lockup { flex: 0 0 34px; } #hud.noword .lockup b { display: none; }
+#hud.tight.noword .lockup { flex: 0 0 40px; }
+/* ...and where the row is still too long with the word gone (a window under about 570 px wide on its side, now that
+   the room switch stands in the row), the footlights narrow to their 28 units, and under that they leave the row
+   (hud.js fitWords: nofans). The switch, the search and the bell are never cut. */
+#hud.tight.noword .footlights { flex: 0 1 auto; min-width: 140px; }
+#hud.nofans .footlights { display: none; }
+#hud.tight .foot { flex: 0 1 56px; width: 56px; min-width: 28px; }
+#hud.tight:not(.nofoot) .foot { flex: 0 1 96px; width: 96px; }
+#hud.tight:not(.nofoot) .foot b { margin-top: 10px; font-size: 12px; }
+#hud.tight .sound { margin-left: 12px; }
+#hud.tight .search { flex: 0 0 24px; margin-left: 12px; border-bottom-color: transparent; }
+#hud.tight .search:focus-within, #hud.tight .search.has-text { flex: 1 1 110px; max-width: 230px; border-bottom-color: rgba(227,186,106,.5); }
+#hud.tight .apron:has(.search:focus-within, .search.has-text) .ticker { display: none; }
+
+/* ---------------------------------------------------------------- */
+/* Short landscape (a phone on its side): title, two tags, ticker,  */
+/* footlights, search as an icon, and the card as a sheet at the    */
+/* left edge.                                                       */
+/* ---------------------------------------------------------------- */
+#hud.short .hang.b, #hud.short .hang.s.money, #hud.short .history, #hud.short .foot em { display: none; }
+#hud.short .tagline { font-size: 12.5px; line-height: 1.35; max-width: 300px; }   /* a phone on its side still says what the page is */
+#hud.short .hang.c { left: 8px; top: 6px; width: 252px; --len: 0px; }
+#hud.short .hang.c.flip { left: auto; right: 46px; }   /* its house is at the left: the sheet changes sides, and stops short of the "i" seal in the corner */
+#hud.short .hang.c .thread { display: none; }
+/* where the sheet would lie over the two stat tags (it changed sides, or the window is narrow), they step back
+   while it is open (hud.js showCard) */
+#hud.short.tags-back .hang.s { visibility: hidden; }
+#hud.short .card .tag-face { padding: 20px 14px 9px; }
+#hud.short .card h3 { font-size: 19px; } #hud.short .card .addr.full { font-size: 10.3px; }
+#hud.short .card section { margin-top: 8px; padding-top: 8px; }
+#hud.short .card .big b { font-size: 27px; } #hud.short .card .big i { font-size: 13px; } #hud.short .card .dist .bulbs { margin-top: 7px; }
+#hud.short .card .pair b { font-size: 17px; margin-top: 5px; } #hud.short .card td { padding: 2px 0; font-size: 12px; } #hud.short .card th { padding-bottom: 4px; }
+#hud.short .card footer { margin-top: 8px; padding-top: 8px; font-size: 11px; }
+#hud.short .hang.s { right: calc(var(--edge) + (1 - var(--p)) * var(--tagpitch)); }
+#hud.short { --tagw: 142px; --tagpitch: 150px; --edge: 48px; }   /* 48: the first tag clears the corner seal */
+#hud.short .stat .label { font-size: 10.3px; letter-spacing: .06em; } #hud.short .stat .value { font-size: 22px; } #hud.short .stat .tag-face { padding: 18px 6px 9px; }
+
+/* ---------------------------------------------------------------- */
+/* Phone, portrait: recomposed                                      */
+/* ---------------------------------------------------------------- */
+#hud.phone { --tagw: 156px; }
+#hud.phone .stat .label { font-size: 10.3px; letter-spacing: .06em; }
+#hud.phone .tagline { left: 0; right: 0; top: var(--ty); text-align: center; font-size: 14.5px; line-height: 1.4; padding: 0 26px; text-wrap: balance; }
+/* (the mode tag is the chip at the start of the ticker and the history line is an idle ticker line: G6, below) */
+#hud.phone .history { display: none; }
+#hud.phone .status { top: 44%; }
+#hud.phone .hang.s { top: calc(var(--ty) + max(42px, var(--tagh, 0px) + 1px)); right: auto; left: calc(50% - 160px + var(--p) * 166px); --len: 10px !important; }   /* the inline --len would hang the second tag lower */
+#hud.phone .hang.s .thread { display: none; }
+/* slim: the box is under 380 HUD px wide (a short phone). Narrower and lower tags that hang closer under the
+   tagline, so that they stay clear of the moon; a tagline that still takes two lines. */
+#hud.phone.slim, #hud.phone.compact { --tagw: 138px; }
+#hud.phone.slim .hang.s, #hud.phone.compact .hang.s { left: calc(50% - 141px + var(--p) * 144px); top: calc(var(--ty) + max(37px, var(--tagh, 0px) + 2px)); }
+#hud.phone.slim .stat .tag-face, #hud.phone.compact .stat .tag-face { padding: 19px 8px 5px; } #hud.phone.slim .stat .value, #hud.phone.compact .stat .value { font-size: 17px; margin-top: 3px; }
+#hud.phone.slim .tagline, #hud.phone.smalltag .tagline { font-size: 12.5px; padding: 0 12px; }
+#hud.phone.slim .stat .label { letter-spacing: .03em; }
+#hud.phone .hang.s.money, #hud.phone .hang.b, #hud.phone .hang.c, #hud.phone .lockup small, #hud.phone .foot b, #hud.phone .foot em, #hud.phone .sound span.word { display: none; }
+#hud.phone .stat .tag-face { padding: 20px 8px 10px; } #hud.phone .stat .value { font-size: 23px; margin-top: 7px; }
+/* the phone apron (G3) is laid out in the G block at the end of this file */
+/* one bottom sheet: the closest wallet, the five, or the card of the house you tapped */
+.sheet { display: none; }
+#hud.phone .sheet { display: block; position: absolute; left: 12px; right: 12px; bottom: calc(var(--apron) + var(--tickh)); pointer-events: auto;
+  filter: drop-shadow(0 -6px 12px rgba(1,3,12,.6)); transition: translate 260ms var(--toast-ease); }
+#hud.phone .sheet .tag-face { padding: 16px 16px 8px; clip-path: polygon(11px .4px, calc(100% - 12px) 0, 100% 11px, 100% 100%, 0 100%, 0 12px); }
+/* the grip is a button: 64 by 28 HUD px to the finger, a 34 by 3 px bar to the eye */
+#hud.phone .sheet .grip { display: block; position: relative; width: 64px; height: 28px; margin: -14px auto -7px; padding: 0; background: none; border: 0; cursor: pointer; }
+#hud.phone .sheet .grip::before { content: ""; position: absolute; left: 15px; right: 15px; top: 8px; height: 3px; background: rgba(227,186,106,.5); }
+#hud.phone .sheet.full .grip::before, #hud.phone .sheet.open .grip::before { background: rgba(227,186,106,.85); }
+/* a card opens collapsed: header, distance and the two figures. The grip shows the positions and the footer. */
+#hud.phone .sheet.has-card:not(.full) .card section:not(.dist):not(.pair), #hud.phone .sheet.has-card:not(.full) .card footer { display: none; }
+#hud.phone .sheet .card .addr.full { width: auto; font-size: 10.5px; }
+#hud.phone .sheet .card .pin { display: none; }
+#hud.phone .sheet h2 { display: inline; font-size: 17px; } #hud.phone .sheet .sub { display: inline; margin-left: 10px; font-size: 9px; }
+#hud.phone .sheet .board ol { margin-top: 8px; }
+#hud.phone .sheet:not(.open) .board li:nth-child(n+2) { display: none; }
+/* a short phone: the open board shows as many rows as leave the mode tag clear of the stat tags (hud.js fitSheet) */
+#hud.phone .sheet.max4 .board li:nth-child(n+5), #hud.phone .sheet.max3 .board li:nth-child(n+4), #hud.phone .sheet.max2 .board li:nth-child(n+3) { display: none; }
+/* collapsed: one line, the single closest wallet, so the front row of houses stays in view */
+#hud.phone .sheet:not(.open):not(.has-card) .tag-face { padding: 13px 14px 7px; }
+#hud.phone .sheet:not(.open):not(.has-card) .board { display: flex; align-items: center; gap: 12px; }
+#hud.phone .sheet:not(.open):not(.has-card) .board h2 { flex: none; font-size: 14px; }
+#hud.phone .sheet:not(.open):not(.has-card) .board .sub { display: none; }
+#hud.phone .sheet:not(.open):not(.has-card) .board ol { flex: 1 1 0; min-width: 0; margin: 0; }
+#hud.phone .sheet:not(.open):not(.has-card) .board li { grid-template-columns: 1fr auto; padding: 0; border-top: 0; }
+/* collapsed, the whole bar is one control: the grip covers it, and the row's own button (15 px tall) is not offered */
+#hud.phone .sheet:not(.open):not(.has-card) .board li .open { display: none; }
+#hud.phone .sheet:not(.open):not(.has-card) .grip { position: absolute; inset: 0; width: auto; height: auto; margin: 0; z-index: 1; }
+#hud.phone .sheet:not(.open):not(.has-card) .grip::before { left: calc(50% - 17px); right: auto; width: 34px; top: 5px; }
+#hud.phone .sheet:not(.open):not(.has-card) .board .rank, #hud.phone .sheet:not(.open):not(.has-card) .board .who em, #hud.phone .sheet:not(.open):not(.has-card) .board .pct .bulbs { display: none; }
+#hud.phone .sheet:not(.open):not(.has-card) .board .who b { font-size: 13.5px; text-align: right; padding-right: 12px; }
+#hud.phone .sheet:not(.open):not(.has-card) .board .pct b { font-size: 17px; }
+#hud.phone .sheet .card h3 { font-size: 20px; } #hud.phone .sheet .card .big b { font-size: 30px; }
+#hud.phone .sheet .card section { margin-top: 9px; padding-top: 9px; }
+#hud.phone .sheet .close { position: absolute; top: 3px; right: 6px; padding: 10px; min-width: 28px; min-height: 28px; background: none; border: 0; color: var(--foil); font: 600 9.5px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; cursor: pointer; }
+
+/* ==========================================================================
+   G. Phones, portrait and landscape (SPEC section G). Everything here is behind
+   #hud.phone (portrait), #hud.short (a phone on its side) or both.
+   ========================================================================== */
+/* shared: every HUD control is a plain tap, a double tap never zooms (G8) */
+#hud.phone button, #hud.short button, #hud.phone .search, #hud.short .search, #hud.phone .rs-seg, #hud.short .rs-seg { touch-action: manipulation; }
+.strip { display: none; }
+#hud.phone .strip, #hud.short .strip { display: block; position: absolute; left: 0; right: 0; top: -14px; height: 34px; margin: 0; padding: 0; background: none; border: 0; cursor: pointer; z-index: 1; }
+/* upright: from 16 above the frame edge (over the ticker line, which takes no taps) to the top of the second row's
+   controls, 35 units (30 CSS px). A short phone: its second row reaches up over the names (G3), so the strip
+   reaches higher instead, to the sheet. */
+#hud.phone .strip { top: -16px; height: 35px; }
+#hud.short .strip { height: auto; bottom: var(--insb, 0px); }   /* on its side the strip reaches down over the product names too: a tap on a name is a tap on the strip */
+#hud.phone.lowband .strip { top: -26px; height: calc(var(--apron) - var(--insb, 0px) - 44px / var(--k, 1) + 26px); }
+#hud.phone.lowband .apron { align-items: flex-end; }
+#hud.phone.lowband .rs.in-apron { top: calc(var(--apron) - var(--insb, 0px) - 22px / var(--k, 1)); }
+#hud.phone .strip:focus-visible, #hud.short .strip:focus-visible { outline-offset: -2px; }
+/* the per-lamp tooltips are off on a phone: the strip says where the data comes from */
+#hud.phone .foot .tip, #hud.short .foot .tip { display: none; }
+#hud.phone .foot, #hud.short .foot { pointer-events: none; }
+#hud.phone .foot b, #hud.short .foot b { display: block; font: 500 11px/1 var(--sans); color: rgba(243,234,211,.9); letter-spacing: .01em; white-space: nowrap; }
+#hud.phone.smallslot .foot b, #hud.short.smallslot .foot b { font-size: 10px; }
+#hud.phone.slim .foot b { font-size: 9.5px; letter-spacing: 0; }
+/* a lamp that has data: its name glints Quicknode green for 400 ms with it (G7) */
+#hud.phone .foot.on b, #hud.short .foot.on b { color: var(--qn); transition: none; }
+#hud.phone .foot.off b, #hud.short .foot.off b { color: rgba(147,168,204,.6); }
+
+/* the ticker's mode chip (G6): LIVE with a cream dot and 12 pulse bars, SIMULATED on mist paper, TEST in gold, RESTING */
+#hud.phone .simtag, #hud.short .simtag { top: auto; translate: none; height: 20px; box-sizing: border-box; padding: 0 9px 0 8px; font: 600 9.5px/20px var(--sans); letter-spacing: .16em; z-index: 3; }
+#hud.phone .simtag.is-on, #hud.short .simtag.is-on { display: flex; align-items: center; }
+#hud.phone .simtag > span, #hud.short .simtag > span { display: none; }
+#hud.phone .simtag::before, #hud.short .simtag::before { content: attr(data-chip); order: 1; }
+#hud.phone .simtag .dot, #hud.short .simtag .dot { order: 0; margin-right: 6px; vertical-align: 0; }
+#hud.phone .simtag > :last-child, #hud.short .simtag > :last-child { order: 2; }
+#hud.phone .simtag:not(.live):not(.test), #hud.short .simtag:not(.live):not(.test) { background-color: #93A8CC; color: #0B1026; }
+#hud.phone .simtag.live, #hud.short .simtag.live { color: var(--cream); }
+#hud.phone .simtag.test, #hud.short .simtag.test { color: var(--gold); }
+
+/* the ticker (G6): one line that replaces itself, 13 px */
+#hud.phone .ticker, #hud.short .ticker { position: absolute; margin: 0; height: 20px; }
+#hud.phone .ticker .tape, #hud.short .ticker .tape { position: relative; display: block; height: 20px; }
+#hud.phone .ticker .item, #hud.short .ticker .item { position: absolute; left: 0; top: 0; margin: 0; font: 400 13px/20px var(--sans); white-space: nowrap; text-shadow: 0 1px 2px rgba(2,5,20,.95); }
+#hud.phone .ticker .item.out, #hud.short .ticker .item.out { opacity: 0; transition: opacity 120ms linear; }
+#hud.phone .ticker .item em, #hud.short .ticker .item em { font-size: 12px; }
+
+/* the name tag (G6): one small paper tag above a roof, on a foil thread to its peak */
+.nametag { display: none; }
+#hud.phone .nametag, #hud.short .nametag { display: block; position: absolute; left: 0; top: 0; z-index: 2; max-width: 168px; height: 36px; box-sizing: border-box; padding: 6px 9px; margin: 0; border: 0; text-align: left; cursor: pointer; pointer-events: auto;
+  background-color: var(--card); background-image: var(--grain); color: var(--cream); clip-path: none; opacity: 0; transition: opacity 150ms linear; }
+#hud.phone .nametag[hidden], #hud.short .nametag[hidden] { display: none; }
+#hud.phone .nametag.is-on, #hud.short .nametag.is-on { opacity: 1; }
+/* the hit area is 44 CSS px high: the button reaches above and below its paper */
+#hud.phone .nametag::after, #hud.short .nametag::after { content: ""; position: absolute; left: 0; right: 0; top: calc((36px - 44px / var(--k, 1)) / 2); bottom: calc((36px - 44px / var(--k, 1)) / 2); }
+.nametag b { display: block; font: 500 11.5px/1.15 var(--mono); color: var(--cream); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nametag span { display: block; margin-top: 2px; font: 500 10.5px/1.15 var(--sans); color: var(--mist); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nametag.liq span { color: #FF6E58; }
+.nametag .nt-thread { position: absolute; top: 100%; left: var(--tx, 50%); width: 1px; height: var(--tl, 14px); background: rgba(227,186,106,.85); }
+#hud.phone .nametag { filter: drop-shadow(0 3px 4px rgba(1,3,12,.6)); }
+
+/* -------------------------------------------------------------------------- */
+/* G3: portrait. Ticker and collapsed sheet on the lifted snow bank, then the  */
+/* named footlights on the frame's edge, then the second row of the apron.     */
+/* -------------------------------------------------------------------------- */
+#hud.phone { --tickh: 34px; --row1: 16px; }
+#hud.phone.lowband { --tickh: 26px; }
+#hud.phone .simtag { left: 14px; bottom: calc(var(--apron) + 12px); }
+/* a short phone: the slot is 26 units, so the line is 16 high and sits 10 above the apron, just clear of the fan tops */
+#hud.phone.lowband .simtag { bottom: calc(var(--apron) + 10px); height: 16px; line-height: 16px; }
+#hud.phone .ticker { left: calc(var(--pillar, 0px) + 14px + var(--chipw, 0px) + 8px); right: calc(var(--pillar, 0px) + 14px); bottom: calc(var(--apron) + 12px); }
+#hud.phone.lowband .ticker, #hud.phone.lowband .ticker .tape { bottom: calc(var(--apron) + 10px); height: 16px; }
+#hud.phone.lowband .ticker .tape { bottom: auto; }
+#hud.phone.lowband .ticker .item { line-height: 16px; }
+/* the collapsed sheet: 41 high (34 on a short phone), and its hit area reaches up to 44 CSS px over the snow bank */
+#hud.phone .sheet:not(.open):not(.has-card) .tag-face { height: 41px; box-sizing: border-box; padding: 0 14px; display: flex; align-items: center; }
+#hud.phone .sheet:not(.open):not(.has-card) .board { flex: 1 1 auto; min-width: 0; }
+#hud.phone.lowband .sheet:not(.open):not(.has-card) .tag-face { height: 34px; }
+#hud.phone.lowband .sheet:not(.open):not(.has-card) .board h2 { font-size: 13px; }
+#hud.phone .sheet:not(.open):not(.has-card) .grip { top: calc(41px - 44px / var(--k, 1)); }
+#hud.phone.lowband .sheet:not(.open):not(.has-card) .grip { top: calc(34px - 44px / var(--k, 1)); }
+#hud.phone .sheet { max-height: calc(0.64 * (100% - var(--apron) - var(--tickh))); overflow: visible; }
+#hud.phone .sheet .tag-face { max-height: inherit; overflow-y: auto; box-sizing: border-box; }
+#hud.phone .sheet .close { min-width: calc(44px / var(--k, 1)); min-height: calc(44px / var(--k, 1)); top: 0; right: 0; }
+#hud.phone .sheet.has-card .grip, #hud.phone .sheet.open .grip { height: calc(44px / var(--k, 1)); margin: -16px auto -12px; }
+#hud.phone .sheet.has-card .grip::before, #hud.phone .sheet.open .grip::before { top: 10px; }
+/* row 1: the five named footlights straddling the frame's bottom edge */
+#hud.phone .footlights { position: absolute; top: 0; left: calc(var(--pillar, 0px) + 12px); right: calc(var(--pillar, 0px) + 12px); height: var(--row1); justify-content: center; align-self: auto; }
+#hud.phone .foot { flex: 0 0 var(--slot); width: var(--slot); min-width: 0; }
+#hud.phone .foot svg { width: 30px; height: 16px; margin: -10px auto 0; }
+#hud.phone .foot b { margin-top: -1px; }
+/* row 2: the mark and "Quicknode", the switch in the centre, search, the bell, above the home indicator */
+#hud.phone .apron { display: flex; align-items: center; padding: var(--row1) 14px var(--insb, 0px) 16px; left: calc(-1 * var(--pillar, 0px)); right: calc(-1 * var(--pillar, 0px)); }
+#hud.phone .lockup { flex: 0 0 auto; gap: 8px; height: calc(44px / var(--k, 1)); }
+#hud.phone .lockup svg { width: 26px; height: 22px; }
+#hud.phone .lockup b { display: inline; margin-top: 0; font: 600 15px/1 var(--sans); }
+#hud.phone .apron:has(.search:focus-within, .search.has-text) .lockup b { display: none; }   /* the word hides only while the search field is open */
+#hud.phone .search { flex: 0 0 calc(44px / var(--k, 1)); height: calc(44px / var(--k, 1)); margin: 0 0 0 auto; padding: 0; justify-content: center; gap: 0; border-bottom-color: transparent; }
+#hud.phone .search svg { width: 24px; height: 24px; }
+#hud.phone .search:not(:focus-within):not(.has-text) input { flex: 0 0 0; width: 0; padding: 0; margin: 0; opacity: 0; }
+#hud.phone .sound { flex: 0 0 calc(44px / var(--k, 1)); height: calc(44px / var(--k, 1)); margin-left: 4px; justify-content: center; }
+#hud.phone .sound .bell, #hud.short .sound .bell { width: 36px; height: 36px; }
+#hud.phone .sound[aria-pressed="false"] .bell::after { height: 32px; }
+#hud.phone .apron:has(.search:focus-within, .search.has-text) .sound { margin-left: auto; }
+
+/* G8: the open search field, on a phone either way up, pinned to the top of what is visible, in the card's colour */
+#hud.phone .search:focus-within, #hud.phone .search.has-text, #hud.short .search:focus-within, #hud.short .search.has-text {
+  position: fixed; top: var(--vvtop, 8px); bottom: auto; left: calc(8px / var(--k, 1) - var(--pillar, 0px)); right: calc(8px / var(--k, 1) - var(--pillar, 0px)); z-index: 9;
+  height: auto; max-width: none; margin: 0; padding: 10px 12px; gap: 9px; justify-content: flex-start; background-color: var(--card); background-image: var(--grain); border-bottom: 1px solid rgba(227,186,106,.5); }
+#hud.phone .search input, #hud.short .search input { font-size: calc(16px / var(--k, 1)); }
+#hud.phone .search:focus-within .note, #hud.phone .search.has-text .note, #hud.short .search:focus-within .note, #hud.short .search.has-text .note { top: calc(100% + 10px); bottom: auto; right: 0; }
+
+/* -------------------------------------------------------------------------- */
+/* G5: a phone on its side                                                    */
+/* -------------------------------------------------------------------------- */
+#hud.short { --tagw: 118px; --tagpitch: 124px; --edge: 48px; }
+#hud.short .hang.s { --len: 4px !important; }
+#hud.short .hang.s .thread { height: 14px; }
+#hud.short .stat .tag-face { padding: 16px 6px 5px; }
+#hud.short .stat .label { font-size: 9px; letter-spacing: .05em; }
+#hud.short .stat .value { font-size: 17px; margin-top: 3px; }
+/* the board: one row under the two tags; tap to open three rows beneath it */
+#hud.short .sheet { display: block; position: absolute; right: var(--edge); top: calc(var(--tagsb, 60px) + 6px); width: 242px; pointer-events: auto; filter: drop-shadow(0 4px 8px rgba(1,3,12,.6)); }
+#hud.short .sheet .tag-face { padding: 0 10px; clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%, 0 8px); }
+#hud.short .sheet .grip { display: block; position: absolute; left: 0; right: 0; top: calc((30px - 44px / var(--k, 1)) / 2); height: calc(44px / var(--k, 1)); margin: 0; padding: 0; background: none; border: 0; cursor: pointer; z-index: 1; }
+#hud.short .sheet .board > .sub { display: none; }
+#hud.short .sheet .board h2 { display: inline-block; font: italic 600 12px/30px var(--serif); margin-right: 8px; }
+#hud.short .sheet .board ol { display: inline; }
+#hud.short .sheet:not(.open) .board { display: flex; align-items: center; height: 30px; gap: 8px; }
+#hud.short .sheet:not(.open) .board ol { flex: 1 1 0; min-width: 0; margin: 0; }
+#hud.short .sheet:not(.open) .board li:nth-child(n+2) { display: none; }
+#hud.short .sheet:not(.open) .board li { grid-template-columns: 1fr auto; padding: 0; border-top: 0; }
+#hud.short .sheet:not(.open) .board li .open, #hud.short .sheet:not(.open) .board .rank, #hud.short .sheet:not(.open) .board .who em, #hud.short .sheet:not(.open) .board .pct .bulbs { display: none; }
+#hud.short .sheet .board .who b { font-size: 12px; text-align: right; padding-right: 8px; }
+#hud.short .sheet .board .pct b { font-size: 15px; }
+#hud.short .sheet.open .board ol { display: block; padding-bottom: 6px; }
+#hud.short .sheet.open .board li { padding: 6px 0; }
+#hud.short .sheet.open .board li:nth-child(n+4) { display: none; }
+#hud.short .sheet.open .grip { height: 30px; top: 0; }
+#hud.short .sheet .card, #hud.short .sheet .close { display: none; }
+/* the ticker: one line above the apron, right of the village sign, behind its chip */
+/* (the spec's 6 px would put the line on the fan tops, which rise 10 above the apron: 12, as in portrait) */
+#hud.short .simtag { left: 34%; bottom: calc(var(--apron) + 12px); }
+#hud.short .ticker { left: calc(34% + var(--chipw, 0px) + 8px); right: var(--edge); bottom: calc(var(--apron) + 12px); }
+#hud.short .foot svg { margin-top: -10px; }
+/* the apron: one row 44 CSS px above the home indicator. Mark and word, five named footlights, space, the switch, search, bell */
+#hud.short .apron { height: var(--apron); padding: 0 14px var(--insb, 0px); }
+#hud.short .lockup { flex: 0 0 104px; gap: 8px; }
+#hud.short .lockup b { display: inline; margin-top: 0; font-size: 15px; }
+#hud.short.noword .lockup b { display: none; }   /* a window narrower than the row (hud.js fitWords) */
+#hud.short .footlights { position: relative; flex: 0 0 auto; }
+#hud.short .foot, #hud.short:not(.nofoot) .foot { flex: 0 0 var(--slot); width: var(--slot); min-width: 0; }
+/* a window narrower than the row (hud.js fitWords, `noword`): the slots may narrow from 64 to 56 before the footlights leave (`nofans`) */
+#hud.short.noword .footlights { flex: 0 1 auto; min-width: 280px; }
+#hud.short.noword .foot, #hud.short.noword:not(.nofoot) .foot { flex: 0 1 var(--slot); min-width: 56px; }
+#hud.short .foot b, #hud.short:not(.nofoot) .foot b { margin-top: 2px; font-size: 11px; }
+#hud.short.smallslot .foot b { font-size: 10px; }
+#hud.short .search { flex: 0 0 calc(44px / var(--k, 1)); height: calc(44px / var(--k, 1)); margin-left: 0; padding: 0; justify-content: center; gap: 0; border-bottom-color: transparent; }
+#hud.short .search svg { width: 22px; height: 22px; }
+#hud.short .search:not(:focus-within):not(.has-text) input { flex: 0 0 0; width: 0; padding: 0; margin: 0; opacity: 0; }
+#hud.short .sound { flex: 0 0 calc(44px / var(--k, 1)); height: calc(44px / var(--k, 1)); margin-left: 4px; justify-content: center; }
+#hud.short .sound span.word, #hud.short .sound .notes { display: none; }
+#hud.short .sound[aria-pressed="false"] .bell::after { content: ""; position: absolute; left: 50%; top: 50%; width: 1px; height: 32px; background: currentColor; translate: -50% -50%; rotate: 45deg; }
+#hud.short .apron:has(.search:focus-within, .search.has-text) .sound { margin-left: auto; }
+#hud.short .apron > .invite { right: 14px; bottom: calc(100% + 8px); white-space: normal; max-width: 320px; font-size: 13px; }
+/* the docked card: Close of 44 x 44 */
+.hang.c > .close { display: none; }
+#hud.short .hang.c.pinned > .close { display: block; position: absolute; top: 0; right: 0; z-index: 1; min-width: calc(44px / var(--k, 1)); min-height: calc(44px / var(--k, 1)); padding: 0 10px; background: none; border: 0; color: var(--foil); font: 600 9.5px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; cursor: pointer; pointer-events: auto; }

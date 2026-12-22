@@ -1,0 +1,19 @@
+{
+  "name": "silent-night-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "animejs": "5.1.0",
+    "matter-js": "0.20.0"
+  },
+  "devDependencies": {
+    "puppeteer-core": "26.3.0",
+    "vite": "8.4.5"
+  }
+}

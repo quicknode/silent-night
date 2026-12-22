@@ -1,0 +1,23 @@
+# the image holds the relay and nothing else
+.git
+.gitignore
+.env
+**/.env
+**/.env.*
+!**/.env.example
+node_modules
+**/node_modules
+server/cache
+server/check.js
+server/smoke.js
+web
+design
+docs
+scripts
+.reference
+dev.mjs
+middleware.ts
+vercel.json
+*.md
+*.log
+.DS_Store

@@ -1,0 +1,24 @@
+{
+  "name": "silent-night-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "relay.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node relay.js",
+    "sim": "SIM=1 node relay.js",
+    "check": "node check.js",
+    "smoke": "node smoke.js",
+    "smoke:sim": "SIM=1 node smoke.js",
+    "smoke:lifecycle": "SIM=1 node smoke.js --lifecycle"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.0",
+    "@grpc/proto-loader": "^0.7.13",
+    "dotenv": "^16.4.5",
+    "ws": "^8.18.0"
+  }
+}

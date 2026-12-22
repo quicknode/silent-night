@@ -1,0 +1,13 @@
+# secrets: the Quicknode endpoint, its token and the proxy secret live in server/.env only
+.env
+.env.*
+!.env.example
+
+node_modules/
+web/dist/
+web/shots/
+server/cache/
+.reference/
+.vercel/
+*.log
+.DS_Store

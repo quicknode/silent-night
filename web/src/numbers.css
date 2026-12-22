@@ -1,0 +1,36 @@
+/* ==========================================================================
+   Silent Night: numbers that move (spec F2). Pairs with numbers.js.
+   Imported after hud.css. No inline styles are needed: heights and motion are set from numbers.js
+   through the CSSOM and the Web Animations API.
+   ========================================================================== */
+
+/* ---- rolling digits ------------------------------------------------------------------------------------------ */
+/* The plain text, for a screen reader. Not drawn. */
+.nr-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The characters, for the eye (aria-hidden). One cell per character, one em high, so the value keeps the
+   height and the baseline it had as plain text. Tabular figures: a digit is as wide as every other digit. */
+.nr-vis { display: inline-flex; align-items: flex-start; height: 1em; line-height: 1; white-space: pre; font-variant-numeric: lining-nums tabular-nums; }
+.nr-c { position: relative; display: block; flex: none; height: 1em; overflow: hidden; }
+/* Fraunces has no tabular figures in the file the page ships (the widest digit, 0, is 0.668 em and 1 is 0.462 em),
+   so a digit gets a cell of the widest digit's width and is centred in it: every digit is as wide as every other. */
+.nr-c.d { width: .67em; }
+.nr-c.d .nr-ch { text-align: center; }
+.nr-ch { display: block; height: 1em; line-height: 1; will-change: translate; }
+.nr-ch.nr-out { position: absolute; left: 0; top: 0; }
+/* the value's own colour changes (the alert red, the gold) stay as they were */
+.stat .value .nr-vis { vertical-align: top; }
+
+/* ---- pulse bars (inside the live mode tag) ---------------------------------------------------------------------- */
+/* Trades a second for the last 24 s: 2 wide, 1 apart, 2 to 10 high. Shown on the live tag only. */
+.pb { display: none; align-items: flex-end; gap: 1px; height: 10px; margin-left: 10px; vertical-align: -1px; }
+.simtag.live .pb { display: inline-flex; }
+.simtag.live .pb[hidden] { display: none; }
+.pb i { display: block; flex: none; width: 2px; height: 2px; background: #93A8CC; }
+.pb i.new { background: #F3EAD3; }
+.pb i.none { opacity: .35; }
+
+/* ---- the ticker -------------------------------------------------------------------------------------------------- */
+/* A line stays cream for 4 s (numbers.js removes .now), then settles to the 0.72 of the older lines. */
+.ticker .item { transition: color 600ms linear; }
+/* the type is a size up at full desktop width only (the box is 1760 HUD px or more): 13.5 to 14.5 px */
+#hud:not(.md):not(.phone):not(.short) .ticker .item { font-size: 14.5px; }

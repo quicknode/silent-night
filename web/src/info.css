@@ -1,0 +1,133 @@
+/* ==========================================================================
+   Silent Night: the "i" seal and the panel that explains the scene
+   --------------------------------------------------------------------------
+   Everything here belongs to info.js. It is written in HUD units (CSS px
+   before the --k scale) and leans on the HUD's own tokens: --k, --edge,
+   --hangtop, --apron, --grain, and the .hang / .tag / .tag-face construction.
+
+   Layout per HUD class (set by hud.js layout):
+     desktop, md, sm, tight   a hanging tag under the seal, 432 wide
+     short  (phone, landscape) a side panel, 360 wide, full height, no threads
+     phone  (portrait phones and portrait tablets) a bottom sheet with a scrim
+
+   Motion: only the open and the close move. prefers-reduced-motion and
+   ?motion=less (html.motion-less) turn those off too.
+   ========================================================================== */
+
+/* ------------------------------ the seal --------------------------------- */
+/* A 32 px foil seal pinned to the frame's top right corner. --mat-t and --mat-r are the frame's top and
+   right edges in HUD units (hud.js layout), so the seal is centred on the corner of the mat. */
+#hud .info { position: absolute; z-index: 30; top: max(calc(var(--mat-t, 30px) - 16px), 6px); right: max(calc(var(--mat-r, 30px) - 16px), 6px);
+  box-sizing: border-box; width: 32px; height: 32px; margin: 0; padding: 0 0 1px; border-radius: 50%; pointer-events: auto; cursor: pointer;
+  background-color: #0B1026; background-image: var(--grain); border: 1.5px solid #E3BA6A;
+  box-shadow: inset 0 0 0 3px #0B1026, inset 0 0 0 4px rgba(227,186,106,.35);
+  font: italic 600 19px/1 var(--serif); color: #F3EAD3; -webkit-appearance: none; appearance: none;
+  filter: drop-shadow(0 8px 10px rgba(1,3,12,.62)) drop-shadow(0 1.5px 1.5px rgba(1,3,12,.9));
+  transition: border-color 140ms cubic-bezier(.2, .8, .2, 1), scale 140ms cubic-bezier(.2, .8, .2, 1); }
+/* the hit area: 40 x 40 (44 x 44 for a finger). The visible disc alone is 28 CSS px at the smallest scale. */
+#hud .info::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+@media (pointer: coarse) { #hud .info::before { inset: -6px; } }
+#hud .info:hover, #hud .info[aria-expanded="true"] { border-color: #FFD480; }
+#hud .info:hover { scale: 1.06; }
+/* the first-visit hint: one slow ring leaves the seal (info.js adds .is-pulse three times, 8 s apart) */
+#hud .info::after { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid #E3BA6A; opacity: 0; pointer-events: none; }
+#hud .info.is-pulse::after { animation: info-ring 1600ms ease-out 1 both; }
+@keyframes info-ring { from { scale: 1; opacity: .55; } to { scale: 1.9; opacity: 0; } }
+/* reduced motion: no ring; the border is held at gold while the hint would have run */
+#hud .info.is-hint { border-color: #FFD480; }
+@media (prefers-reduced-motion: reduce) { #hud .info { transition: none; } #hud .info:hover { scale: 1; } #hud .info::after { display: none; } }
+html.motion-less #hud .info::after { display: none; }
+/* phone landscape: the first tag must clear the seal by 10 units */
+/* (the one rule outside this file is `#hud.short { --edge: 48px }` in hud.css) */
+
+/* ------------------------- the catcher and the scrim ---------------------- */
+/* While the panel is open a transparent layer lies over the stage and the HUD: a click on it only closes
+   the panel, so it never picks a house, throws a snowball or presses a control underneath. It reaches past
+   the box (the mat beside it). On a phone it is also the scrim. */
+#hud .info-catch { position: absolute; z-index: 20; inset: -200vmax; pointer-events: none; background: rgba(6,9,24,0); touch-action: none;
+  transition: background-color 200ms linear; }
+#hud .info-catch.is-on { pointer-events: auto; }
+#hud.phone .info-catch.is-on { background: rgba(6,9,24,.55); transition-duration: 280ms; }
+#hud .info-catch[hidden] { display: none; }
+
+/* stat tags and the board step back while the panel hangs there (a phone has the scrim instead) */
+#hud.info-open:not(.phone) .hang.s, #hud.info-open:not(.phone) .hang.b, #hud.info-open.resting:not(.phone) .hang.s, #hud.info-open.resting:not(.phone) .hang.b { opacity: 0; pointer-events: none; transition-duration: 160ms; }
+
+/* ------------------------------ the panel -------------------------------- */
+.hang.i { z-index: 40; width: 432px; right: calc(var(--edge) - 4px); --len: 34px; display: flex; flex-direction: column; pointer-events: auto;
+  max-height: calc(100% - var(--hangtop) - var(--apron) - 60px);
+  opacity: 0; translate: 0 -8px; transition: opacity 160ms linear, translate 160ms linear; }
+.hang.i[hidden] { display: none; }
+.hang.i:not(.is-open) { pointer-events: none; }
+.hang.i.is-open { opacity: 1; translate: 0 0; transition: opacity 240ms cubic-bezier(.2, .8, .2, 1), translate 240ms cubic-bezier(.2, .8, .2, 1); }
+.hang.i .thread:first-child { left: 26px; } .hang.i .thread:nth-child(2) { right: 25px; }
+.hang.i .tag { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.hang.i .tag-face { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 28px 22px 0; }
+
+.info-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; }
+.info-head h2 { margin: 0; font: italic 600 23px/1 var(--serif); color: #F3EAD3; }
+.info-close { flex: none; min-height: 28px; min-width: 28px; margin: -4px -4px -4px 0; padding: 0 4px; background: none; border: 0; cursor: pointer; pointer-events: auto;
+  font: 600 9.5px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: #E3BA6A; }
+.info-close:hover { color: #FFD480; }
+@media (pointer: coarse) { .info-close { min-width: 44px; min-height: 44px; } }
+
+.info-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(227,186,106,.4) transparent; padding-bottom: 22px; }
+#hud .info-body:focus-visible { outline-offset: -2px; }
+.info-sec { padding: 15px 0 13px; border-top: 1px solid rgba(227,186,106,.2); }
+.info-sec h3 { margin: 0 0 10px; font: 600 10px/1 var(--sans); letter-spacing: .17em; text-transform: uppercase; color: #E3BA6A; }
+.info-sec p, .info-row p { margin: 0 0 8px; font: 400 13.5px/1.45 var(--sans); color: rgba(243,234,211,.92); }
+.info-sec > p:last-child { margin-bottom: 0; }
+.info-list { list-style: none; margin: 0; padding: 0; }
+
+/* a legend row: the sample on the left, the term above its text on the right */
+.info-row { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 7px 0; align-items: center; }
+.info-row.plain { grid-template-columns: 1fr; }
+.info-row .term { display: block; font: 600 13.5px/1.25 var(--sans); color: #F3EAD3; margin-bottom: 2px; }
+.info-row p { margin: 0; }
+.info-row p + p { margin-top: 3px; }
+.info-sample { display: block; box-sizing: border-box; width: 56px; height: 40px; border-radius: 2px; background: #1B2A5E; }
+/* the two samples that are not drawings: a miniature board row and a miniature stat tag */
+.info-mini { position: relative; box-sizing: border-box; width: 56px; height: 40px; border-radius: 2px; background: #1B2A5E; overflow: hidden; }
+.info-mini .mini-face { position: absolute; inset: 5px 3px 4px; background-color: #0B1026; background-image: var(--grain); clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 3px, 100% 100%, 0 100%, 0 3px); }
+.info-mini .mini-face.tag-eye::before { content: ""; position: absolute; top: 2px; left: 50%; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; border: .75px solid rgba(227,186,106,.78); background: #02030a; }
+.info-mini .mini-label { position: absolute; left: 0; right: 0; top: 9px; text-align: center; font: 600 4.6px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--mist); }
+.info-mini .mini-value { position: absolute; left: 0; right: 0; top: 17px; text-align: center; font: 600 15px/1 var(--serif); color: #FFD480; }
+.info-mini .mini-row { position: absolute; left: 3px; right: 3px; top: 8px; display: grid; grid-template-columns: 6px 1fr; column-gap: 2px; align-items: center; padding-top: 3px; border-top: .5px solid rgba(227,186,106,.3); }
+.info-mini .mini-rank { font: italic 500 6px/1 var(--serif); color: #E3BA6A; }
+.info-mini .mini-who { min-width: 0; font: 500 4.2px/1 var(--sans); letter-spacing: -.01em; color: #F3EAD3; white-space: nowrap; }
+.info-mini .mini-pct { position: absolute; right: 3px; top: 16px; font: 600 7.5px/1 var(--serif); color: #FF6E58; }
+.info-mini .mini-bulbs { position: absolute; left: 11px; top: 19px; display: flex; gap: 1.5px; }
+.info-mini .mini-bulbs i { width: 2.4px; height: 2.4px; border-radius: 50%; background: #1C2548; }
+.info-mini .mini-bulbs i.on { background: #FF6E58; }
+.info-credit { margin: 0; padding-top: 15px; border-top: 1px solid rgba(227,186,106,.2); font: 400 11.5px/1.4 var(--mono); color: #93A8CC; }
+.info-credit b { font-weight: 400; color: #F3EAD3; }
+
+/* grip: the bottom sheet only */
+.info-grip { display: none; }
+
+/* --------------------------- phone landscape ------------------------------ */
+#hud.short .hang.i { top: 6px; right: 6px; bottom: 6px; width: 360px; max-height: none; --len: 0px; }
+#hud.short .hang.i .thread { display: none; }
+#hud.short .hang.i .tag-face::before, #hud.short .hang.i .tag-face::after { display: none; }
+#hud.short .hang.i .tag { flex: 1 1 auto; }
+#hud.short .hang.i .tag-face { padding-top: 20px; }
+
+/* ------------------- phone portrait and portrait tablets ------------------- */
+#hud.phone .hang.i { top: auto; left: 0; right: 0; bottom: 0; width: auto; --len: 0px; height: min(86%, calc(100% - 56px)); max-height: none;
+  opacity: 1; translate: 0 100%; transition: translate 200ms linear; }
+#hud.phone .hang.i.is-open { translate: 0 0; transition: translate 280ms cubic-bezier(.2, .8, .2, 1); }
+#hud.phone .hang.i .thread { display: none; }
+#hud.phone .hang.i .tag { flex: 1 1 auto; }
+#hud.phone .hang.i .tag-face { padding-top: 24px; clip-path: polygon(11px .4px, calc(100% - 12px) 0, 100% 11px, 100% 100%, 0 100%, 0 12px); }
+#hud.phone .hang.i .tag-face::before, #hud.phone .hang.i .tag-face::after { display: none; }
+#hud.phone .hang.i .tag { filter: drop-shadow(0 -6px 12px rgba(1,3,12,.6)); }
+#hud.phone .info-grip { display: block; position: absolute; left: 50%; top: 8px; width: 34px; height: 3px; margin-left: -17px; background: rgba(227,186,106,.5); }
+
+/* reduced motion: opening and closing do not move and take no time */
+@media (prefers-reduced-motion: reduce) {
+  .hang.i, .hang.i.is-open, #hud.phone .hang.i, #hud.phone .hang.i.is-open { transition: none; translate: 0 0; }
+  #hud.phone .hang.i:not(.is-open) { translate: 0 100%; }
+  #hud .info-catch, #hud.phone .info-catch.is-on { transition: none; }
+}
+html.motion-less .hang.i, html.motion-less .hang.i.is-open, html.motion-less #hud .info-catch { transition: none !important; }
+html.motion-less .hang.i { translate: 0 0; }

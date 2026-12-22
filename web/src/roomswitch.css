@@ -1,0 +1,82 @@
+/* ==========================================================================
+   Silent Night: the Mainnet and Simulator switch (spec E1, E2, G3, G5). Pairs with roomswitch.js.
+   Imported after hud.css. Sizes follow the HUD's classes: none (desktop, tablet), `short` (a phone on its
+   side) and `phone` (portrait). Units are HUD units, as everything in the HUD.
+   ========================================================================== */
+
+/* ---- the control ----------------------------------------------------------------------------------------- */
+.rs { --a: 84px; --b: 92px; --h: 28px; --reach: 0px; position: absolute; left: var(--tx, 84px); top: calc(var(--ty, 150px) + 66px); z-index: 4; pointer-events: none; }
+.rs[hidden] { display: none; }
+#hud.has-history .rs { top: calc(var(--ty, 150px) + 90px); }
+.rs-ctl { position: relative; display: flex; width: calc(var(--a) + var(--b)); height: var(--h); filter: drop-shadow(0 4px 6px rgba(1,3,12,.5)); }
+
+/* the paper: a slanted outline (foil at half strength over ink), the dark inside, and the sliding tab */
+.rs-bg { position: absolute; inset: 0; background: #746141; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); pointer-events: none; }
+.rs-bg::before { content: ""; position: absolute; inset: 1px; background: #060918; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+.rs-tab { position: absolute; top: 2px; bottom: 2px; left: 0; width: calc(var(--a) - 4px); translate: 2px 0; background-color: #F3EAD3; background-image: var(--grain);
+  clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%);
+  transition: translate 180ms cubic-bezier(.2,.8,.2,1), width 180ms cubic-bezier(.2,.8,.2,1), background-color 180ms linear, opacity 180ms linear; }
+.rs[data-sel="simulator"] .rs-tab { translate: calc(var(--a) + 2px) 0; width: calc(var(--b) - 4px); background-color: #93A8CC; }
+
+.rs-seg { position: relative; flex: none; align-self: center; height: calc(var(--h) + 2 * var(--reach)); margin: 0; padding: 0 0 0 .16em; border: 0; border-radius: 0; background: none; color: #93A8CC; cursor: pointer; pointer-events: auto; touch-action: manipulation;
+  font: 600 10.5px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; white-space: nowrap; transition: color 140ms linear, opacity 180ms linear; }
+.rs-seg[data-room="mainnet"] { width: var(--a); } .rs-seg[data-room="simulator"] { width: var(--b); }
+/* the hit area: the button is taller than the paper by the reach above and below (--reach is 0 with a mouse on a desktop,
+   and makes the button 44 CSS px high on a phone and under a coarse pointer); the words stay centred on the paper */
+.rs-seg[aria-checked="true"] { color: #0B1026; cursor: default; }
+.rs-seg[aria-checked="false"]:hover { color: #F3EAD3; }
+.rs-seg.unavail, .rs-seg.unavail:hover { color: rgba(147,168,204,.45); cursor: not-allowed; text-decoration: line-through; text-decoration-thickness: 1px; }
+.rs-seg.unavail[aria-checked="true"] { color: rgba(11,16,38,.55); }
+#hud .rs-seg:focus-visible { outline-offset: -3px; }   /* inside the segment: the slanted frame would cut an outline drawn outside */
+/* locked until the village arrives: both segments and the tab at 0.6 */
+.rs[data-state="switching"] .rs-seg, .rs[data-state="switching"] .rs-tab { opacity: .6; }
+.rs[data-state="switching"] .rs-seg { cursor: default; }
+.rs[data-state="switching"] .rs-seg[aria-checked="false"]:hover { color: #93A8CC; }
+/* the reach makes the hit area 44 CSS px high (the HUD is scaled by --k): where a thumb lands, and on every phone */
+@media (pointer: coarse) { .rs { --reach: calc((44px / var(--k, 1) - var(--h)) / 2); } }
+@media (prefers-reduced-motion: reduce) { .rs-tab, .rs-seg, .rs-tip, .rs-toast { transition: none !important; } }
+
+/* ---- sizes -------------------------------------------------------------------------------------------------- */
+/* portrait phone (G3): 168 x 30 (80, 88), hit 44 high; under 420 HUD units 150 x 30 (70, 80), type 9.5 px */
+#hud.phone .rs { --a: 80px; --b: 88px; --h: 30px; --reach: calc((44px / var(--k, 1) - var(--h)) / 2); }
+#hud.phone .rs.rs-narrow { --a: 70px; --b: 80px; }
+#hud.phone .rs.rs-narrow .rs-seg { font-size: 9.5px; }
+/* a phone on its side (G5): 152 x 26, hit 44 high. The halves are 69 and 83, not the spec's 72 and 80: at this
+   size "Simulator" filled its 80 and touched the divider, while "Mainnet" had room. Split this way both words
+   have the same room either side (5.5 units). */
+#hud.short .rs { --a: 69px; --b: 83px; --h: 26px; --reach: calc((44px / var(--k, 1) - var(--h)) / 2); }
+#hud.short .rs.rs-narrow .rs-seg { font-size: 10px; }
+
+/* ---- the mode tag beside it (desktop and tablet only: on phones the tag is not ours) ---------------------------------- */
+/* md: to its right, 10 apart, same row. sm and tight (not short): under it, 34 lower (28 and a gap of 6) */
+#hud:not(.phone):not(.short) .simtag { left: calc(var(--tx, 84px) + 186px); top: calc(var(--ty, 150px) + 70px); }
+#hud:not(.phone):not(.short).has-history .simtag { top: calc(var(--ty, 150px) + 94px); }
+#hud.sm:not(.phone):not(.short) .simtag, #hud.tight:not(.phone):not(.short) .simtag { left: var(--tx, 84px); top: calc(var(--ty, 150px) + 100px); }
+#hud.sm:not(.phone):not(.short).has-history .simtag, #hud.tight:not(.phone):not(.short).has-history .simtag { top: calc(var(--ty, 150px) + 124px); }
+
+/* ---- in the apron ---------------------------------------------------------------------------------------------------- */
+/* The control is an ordinary item of the apron row: it is placed before the search field. */
+.rs.in-apron { position: relative; left: auto; top: auto; flex: none; margin: 0 8px; }
+/* A phone held upright (G3): the centre of the apron's second row (hud.css places that row). On its side (G5):
+   right of the footlights, with the space before it. */
+#hud.phone .rs.in-apron { position: absolute; left: 50%; top: calc(var(--row1) + (var(--apron) - var(--row1) - var(--insb, 0px)) / 2); margin: 0; translate: -50% -50%; z-index: 2; }
+#hud.short .rs.in-apron { margin: 0 8px 0 auto; }
+
+/* ---- the tooltip, in the footlight style (hud.css .foot .tip) -------------------------------------------------------------- */
+.rs-tip { position: absolute; top: calc(100% + 10px); left: 0; z-index: 3; width: max-content; max-width: 250px; padding: 9px 13px 10px; box-sizing: border-box;
+  background-color: var(--lift); background-image: var(--grain); color: var(--cream); font: 400 12.5px/1.35 var(--sans); letter-spacing: 0; text-transform: none; text-align: left; white-space: normal;
+  clip-path: polygon(7px 0, 100% .5px, calc(100% - .5px) calc(100% - 6px), calc(100% - 7px) 100%, 0 calc(100% - .5px), .5px 6px);
+  transform: scale(var(--tt-scale)); transform-origin: 0 0; opacity: 0; pointer-events: none; transition: opacity var(--tt-out-dur) ease, transform var(--tt-out-dur) ease; }
+.rs-tip.is-tip { opacity: 1; transform: scale(1); transition-duration: var(--tt-in-dur); transition-delay: var(--tt-delay); }
+#hud.phone .rs-tip, #hud.short .rs-tip { top: auto; bottom: calc(100% + 12px); transform-origin: 0 100%; }
+#hud.phone .rs-tip { left: 50%; translate: -50% 0; }
+#hud.short .rs-tip { left: auto; right: 0; transform-origin: 100% 100%; }
+
+/* ---- the control's own toast (used when the app gives none): the status tag's look, a little lower ------------------------- */
+.rs-toast { position: absolute; left: 50%; top: 84px; z-index: 5; translate: -50% calc(-1 * var(--toast-distance)); opacity: 0; max-width: min(520px, calc(100% - 24px)); box-sizing: border-box; text-align: center; pointer-events: none;
+  padding: 9px 20px 10px; background-color: var(--card); background-image: var(--grain); color: var(--cream); font: italic 500 15px/1.25 var(--serif);
+  clip-path: polygon(8px 0, calc(100% - 8px) .5px, 100% 50%, calc(100% - 8px) 100%, 8px calc(100% - .5px), 0 50%);
+  transition: opacity var(--toast-close) var(--toast-ease), translate var(--toast-close) var(--toast-ease); }
+.rs-toast.is-open { opacity: 1; translate: -50% 0; transition: opacity var(--toast-open) var(--toast-ease), translate var(--toast-open) var(--toast-ease); }
+.rs-toast small { display: block; margin-top: 6px; font: 600 9.5px/1.35 var(--sans); font-style: normal; letter-spacing: .16em; text-transform: uppercase; color: var(--mist); }
+#hud.phone .rs-toast { top: 52%; } #hud.short .rs-toast { top: 56px; }
