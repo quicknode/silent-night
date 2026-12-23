@@ -158,4 +158,25 @@ export function makeScrub(secrets) {
 }
 
 /** What is printed when an error reaches the top of the process: scrubbed first, like every other line. */
+/**
+ * Wrap a handler for something a client caused: a request, a handshake, a connection, a message, a
+ * disconnect. An error the handler throws ends there. fail(error, ...args) is told and the relay runs
+ * on. Without this, one message the code did not expect reaches the uncaught-exception handler, which
+ * stops the relay for everybody. An error fail itself throws is dropped.
+ */
+export const contained =
+  (fn, fail) =>
+  (...args) => {
+    try {
+      return fn(...args)
+    } catch (e) {
+      try {
+        fail?.(e, ...args)
+      } catch {
+        /* nothing more can be done for this client */
+      }
+      return undefined
+    }
+  }
+
 export const crashLine = (scrub, what, e) => `[relay] ${what}: ${scrub(e?.stack || e)}`

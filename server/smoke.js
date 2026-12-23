@@ -279,6 +279,10 @@ async function lifecycle(ws) {
   const lit = village.houses.filter((h) => h.state === 'lit')
   const [a, b, c, d] = lit.map((h) => h.id)
 
+  // Infosec's message, to a running relay: Number() throws on an object whose toString is not a function.
+  // The relay answers and is still there for the steps below.
+  await step('bigBuy with an object where the size belongs -> an ordinary print, and the relay runs on', JSON.parse('{"cmd":"bigBuy","coin":"BTC","usd":{"toString":1}}'), (m) => m.t === 'ack' && m.cmd === 'bigBuy' && m.ok === true && Number.isFinite(m.usd))
+  await step('setRisk with an object where the distance belongs -> refused', JSON.parse(`{"cmd":"setRisk","id":${a},"dist":{"toString":1}}`), (m) => m.t === 'ack' && m.cmd === 'setRisk' && m.ok === false)
   await step('bigBuy -> tape (buy)', { cmd: 'bigBuy', coin: 'BTC' }, (m) => m.t === 'tape' && m.side === 'B' && !m.mega && m.coin === 'BTC')
   await step('bigSell mega -> tape (mega)', { cmd: 'bigSell', coin: 'ETH', mega: true }, (m) => m.t === 'tape' && m.side === 'A' && m.mega === true && m.coin === 'ETH')
   await step(`profitFill house ${b} -> fill, closedPnl > 0`, { cmd: 'profitFill', id: b }, (m) => m.t === 'fill' && m.id === b && m.closedPnl > 0)
@@ -375,8 +379,10 @@ async function lifecycle(ws) {
     await watchBudget(none)
   }
 
-  const acks = debugAcks
-  check('every command was acknowledged ok', acks.length >= 8 && acks.every((x) => x.ok), acks.filter((x) => !x.ok).map((x) => `${x.cmd}: ${x.error}`).join('; ') || `${acks.length} acks`)
+  // one command above is refused on purpose: the setRisk whose distance is an object
+  const meant = debugAcks.filter((x) => !x.ok && x.cmd === 'setRisk' && /dist must be a number/.test(x.error || ''))
+  const acks = debugAcks.filter((x) => !meant.includes(x))
+  check('every command was acknowledged ok, but for the one refused on purpose', acks.length >= 8 && acks.every((x) => x.ok) && meant.length === 1, acks.filter((x) => !x.ok).map((x) => `${x.cmd}: ${x.error}`).join('; ') || `${acks.length} acks, ${meant.length} refused on purpose`)
 }
 
 // The limits that a reconnect cannot reset. Five metered lookups were made
@@ -775,7 +781,8 @@ async function deployedCheck(ws) {
   const from = relayLog.length
   const SECRET = randomBytes(24).toString('hex')
   const SITE = 'https://your-site.vercel.app'
-  startRelay({ SILENTNIGHT_PROXY_SECRET: SECRET, ALLOWED_ORIGINS: SITE, TICKET_TTL_MS: '2000', POOL_PERSIST: '0', IDLE_GRACE_MS: '60000' })
+  // DEBUG=0: this relay runs as a deployed one does, whatever the rest of this script was started with
+  startRelay({ SILENTNIGHT_PROXY_SECRET: SECRET, ALLOWED_ORIGINS: SITE, TICKET_TTL_MS: '2000', POOL_PERSIST: '0', IDLE_GRACE_MS: '60000', DEBUG: '0' })
   const child = relay
   for (let i = 0; i < 60 && (await get('/api/health')).status !== 200; i++) await sleep(100)
   const proxy = (visitor) => ({ 'x-silentnight-proxy': SECRET, ...(visitor ? { 'x-silentnight-client-ip': visitor } : {}) })
@@ -812,6 +819,20 @@ async function deployedCheck(ws) {
   const first = await dial(`/ws?mode=sim&ticket=${good}`, SITE)
   const hello1 = first.ws ? await new Promise((r) => { first.ws.once('message', (raw) => r(JSON.parse(raw))); setTimeout(() => r(null), 3000) }) : null
   check('deployed: with a ticket and the site\'s Origin it is 101, and hello follows', first.status === 101 && hello1?.t === 'hello' && hello1.mode === 'sim', `status ${first.status}`)
+  const forced = first.ws
+    ? await new Promise((r) => {
+        const on = (raw) => {
+          const m = JSON.parse(raw)
+          if (m.t !== 'ack' || m.cmd !== 'liquidate') return
+          first.ws.off('message', on)
+          r(m)
+        }
+        first.ws.on('message', on)
+        first.ws.send(JSON.stringify({ cmd: 'liquidate', id: 0 }))
+        setTimeout(() => r(null), 3000)
+      })
+    : null
+  check('deployed: a visitor cannot force events, in the simulator either: hello says debug is off and a debug command is refused', hello1?.config?.debug === false && forced?.ok === false && /debug commands are off/.test(forced.error || ''), forced ? JSON.stringify(forced).slice(0, 120) : 'no answer')
   const second = await dial(`/ws?mode=sim&ticket=${good}`, SITE)
   check('deployed: the same ticket again is 401', second.status === 401, `status ${second.status}`)
   const old = await ticket(B)

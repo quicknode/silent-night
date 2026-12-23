@@ -48,12 +48,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createVillage, backstoryYearFor, seedBackoffMs, cleanText, waitText, DEBUG_COMMANDS } from './village.js'
+import { createVillage, backstoryYearFor, seedBackoffMs, cleanText, waitText, DEBUG_COMMANDS, DEBUG_MAX } from './village.js'
 import { subscribe, snapshotBudget, chooseTpslCoins } from './stream.js'
 import { createSimBackend, simDirector, SIM_FIRST_OUT_S, SIM_NEXT_OUT_S, SIM_FRONT_ROW, SIM_STEPS } from './sim.js'
 import { createRooms, MODE_GAP_MS, WATCH_PER_CONN } from './rooms.js'
-import { flagValue, readSwitch, makeAccess, makeRefusalLog, seatFree, hasNoOrigin, makeScrub, crashLine, keyMatches } from './guard.js'
-import { readHost, isLoopbackAddr, visitorKey, makeTickets, makeWindowLimiter, makeTally, makeApi, overBuffered, PROXY_HEADER, CLIENT_IP_HEADER, MIN_PROXY_SECRET, TICKET_TTL_MS, MAX_TICKET_CHARS } from './gate.js'
+import { flagValue, readSwitch, makeAccess, makeRefusalLog, seatFree, hasNoOrigin, makeScrub, crashLine, contained, keyMatches } from './guard.js'
+import { readHost, isLoopbackAddr, visitorKey, makeTickets, makeWindowLimiter, makeTally, makeApi, overBuffered, debugOn, PROXY_HEADER, CLIENT_IP_HEADER, MIN_PROXY_SECRET, TICKET_TTL_MS, MAX_TICKET_CHARS } from './gate.js'
 import { makeCache, keptTimes, timesInWindow } from './cache.js'
 import { createLiveBackend } from './live.js'
 
@@ -534,6 +534,40 @@ async function forcedEvents() {
   s.village.command({ cmd: 'liquidate', id: sh.id })
   s.village.command({ cmd: 'bigSell', usd: 300_000 })
   check('in the simulator nothing is marked synthetic', s.msgs.some((m) => m.t === 'liq') && !s.msgs.some((m) => m.synthetic || m.house?.synthetic))
+
+  // what a debug command may ask for: a room is shared, so its figures are held to a range
+  s.msgs.length = 0
+  const capped = s.village.command({ cmd: 'bigBuy', usd: 1e308 })
+  const oddSizes = [Infinity, '1e999', -5, null, {}, [7], 'x', NaN, true].map((usd) => s.village.command({ cmd: 'bigSell', usd }))
+  check('a debug trade past the cap is cut to it; a size that is no positive finite number gets the usual one', capped.ok && capped.usd === DEBUG_MAX.usd && oddSizes.every((a) => a.ok && Number.isFinite(a.usd) && a.usd < 1_000_000), `${capped.usd}; ${oddSizes.map((a) => a.usd).join(' ')}`)
+  const lit = s.msgs.filter((m) => m.t === 'house').map((m) => m.house).concat(s.village.snapshot().find((m) => m.t === 'village')?.houses ?? []).find((h) => h.state === 'lit' && h.id !== sh.id)
+  const oddPnl = lit ? [1e308, Infinity, '1e999'].map((usd) => s.village.command({ cmd: 'profitFill', id: lit.id, usd })) : []
+  check('the same for a forced profit', oddPnl.length === 3 && oddPnl.every((a) => a.ok && Number.isFinite(a.closedPnl) && a.closedPnl <= DEBUG_MAX.usd), oddPnl.map((a) => a.closedPnl ?? a.error).join(' '))
+  const oddDist = lit ? [1e308, Infinity, '1e999', -1, null, '', ' ', {}, [0], true, DEBUG_MAX.dist + 0.001].map((dist) => s.village.command({ cmd: 'setRisk', id: lit.id, dist })) : []
+  check('setRisk: a distance outside 0 to the cap, or that is no number, is refused', oddDist.length === 11 && oddDist.every((a) => a.ok === false && /dist must be a number from 0 to/.test(a.error)), oddDist.map((a) => a.ok).join(' '))
+  const finite = (x) => (typeof x === 'number' ? Number.isFinite(x) : x && typeof x === 'object' ? Object.values(x).every(finite) : true)
+  check('every figure sent because of those commands is a finite number', s.msgs.length > 0 && s.msgs.every(finite) && s.village.snapshot().every(finite))
+
+  // What JSON can carry where a number or a name belongs. Number() throws on an object whose toString
+  // is not a function, and a relay that throws on a message stops for everybody: nothing here may throw.
+  const threw = []
+  let tried = 0
+  for (const cmd of [...DEBUG_COMMANDS, 'nope']) {
+    for (const f of HOSTILE_FIELDS) {
+      for (const val of hostileValues()) {
+        for (const base of [{}, { id: lit?.id }, { id: 0, far: 0 }]) {
+          tried++
+          try {
+            s.village.command({ cmd, ...base, [f]: val })
+          } catch (e) {
+            threw.push(`${cmd} ${f}=${JSON.stringify(val)}: ${e.message}`)
+          }
+        }
+      }
+    }
+  }
+  check('no debug command throws on what JSON can carry: an object, a list or null where a number or a name belongs', tried > 2000 && threw.length === 0, threw.length ? `${threw.length} of ${tried}: ${threw.slice(0, 3).join('; ')}` : `${tried} commands`)
+  check('and every figure sent after them is still a finite number', s.msgs.every(finite) && s.village.snapshot().every(finite))
   s.village.stop()
   void h3
 }
@@ -628,6 +662,10 @@ async function schedule() {
 
 // A stand-in for a WebSocket: what the relay sent it, in order.
 const sock = () => ({ readyState: 1, sent: [], send(d) { this.sent.push(JSON.parse(d)) }, close(code) { this.closed = code; this.readyState = 3 }, terminate() { this.cut = true } })
+// What a client can put in a message where the relay expects a number, a name or an address.
+const HOSTILE_FIELDS = ['id', 'far', 'coin', 'usd', 'mega', 'dist', 'pos', 'secs', 'addr', 'mode', 'cmd']
+const hostileValues = () => ['{"toString":1}', '{"valueOf":1}', '{"toString":null,"valueOf":null}', '[{"toString":1}]', '[[]]', '[]', '{}', '{"length":5}', '{"__proto__":{"x":1}}', '""', '" "', '"0x"', '"__proto__"', 'null', 'true', '0', '-1', '1e400', '-1e400'].map((j) => JSON.parse(j))
+
 function makeRooms({ modes = ['live', 'sim'], liveOff = null, startCap = { perHour: 3, gapMs: 1_000 }, debug = false, slowWatch = 0, startStore = null, silenceMs = 75_000, clock = { t: 1_000_000 }, logs = [] } = {}) {
   const made = {}
   const rooms = createRooms({
@@ -817,6 +855,59 @@ async function twoRooms() {
 }
 
 // ---- relay fields: btc, top, trades1s, FLAKE_USD, the carry ---------------------------
+// A message is whatever JSON a client chose to send. rooms.message is where every one of them lands.
+async function hostileMessages() {
+  console.log('\nmessages the relay did not expect')
+  for (const [name, opt, room] of [['the simulator room, debug commands on', { modes: ['sim'], liveOff: 'no_credentials' }, 'sim'], ['the live room, debug commands off', {}, 'live'], ['the live room with DEBUG=1', { debug: true }, 'live']]) {
+    const R = makeRooms(opt)
+    const ws = sock()
+    R.rooms.connect(ws)
+    await R.ready(room)
+    const threw = []
+    let tried = 0
+    const give = (m) => {
+      tried++
+      try {
+        R.cmd(ws, m)
+      } catch (e) {
+        threw.push(`${JSON.stringify(m).slice(0, 80)}: ${e.message}`)
+      }
+    }
+    for (const whole of [null, 5, 'x', true, [], [[]], {}, ...hostileValues()]) give(whole)
+    for (const cmd of ['ping', 'mode', 'watch', ...DEBUG_COMMANDS, 'nope']) for (const f of HOSTILE_FIELDS) for (const val of hostileValues()) give({ cmd, id: 0, [f]: val })
+    await sleep(30) // a watch answers later: let whatever was started finish
+    const n = ws.sent.length
+    R.cmd(ws, { cmd: 'ping' })
+    check(`${name}: no message throws, and a ping is still answered after ${tried} of them`, threw.length === 0 && ws.sent.slice(n).some((m) => m.t === 'pong'), threw.length ? `${threw.length}: ${threw.slice(0, 2).join('; ')}` : '')
+    R.rooms.stopAll?.()
+  }
+  // and if one ever does throw, it ends at the handler it was thrown in
+  const seen = []
+  const ok = contained((a, b) => a + b, (e) => seen.push(e))
+  const bad = contained(
+    (m) => Number(m.usd),
+    (e, m) => seen.push([e.constructor.name, m.cmd]),
+  )
+  const worse = contained(
+    () => {
+      throw new Error('first')
+    },
+    () => {
+      throw new Error('second')
+    },
+  )
+  let escaped = null
+  let got
+  try {
+    got = [ok(2, 3), bad(JSON.parse('{"cmd":"bigBuy","usd":{"toString":1}}')), worse()]
+  } catch (e) {
+    escaped = e
+  }
+  check('contained(): a handler that throws ends there, the failure is told once with what it was given, and a failure handler that throws is dropped too', escaped === null && got[0] === 5 && got[1] === undefined && got[2] === undefined && seen.length === 1 && seen[0].join() === 'TypeError,bigBuy', escaped ? escaped.message : JSON.stringify(seen))
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'relay.js'), 'utf8')
+  check('relay.js runs each way in inside contained(): requests, new connections, messages and disconnects, and the handshake inside a try', /http\.createServer\([^\n]*, answerApi\)/.test(src) && /const answerApi = contained\(api,/.test(src) && /wss\.on\('connection', contained\(/.test(src) && /ws\.on\('message', contained\(/.test(src) && /ws\.on\('close', contained\(/.test(src) && /try \{\n\s+refused = mayConnect\(req\)\n\s+\} catch/.test(src))
+}
+
 async function relayFields() {
   console.log('\nrelay fields: stats.btc, stats.top, stats.trades1s, FLAKE_USD, the closed profit carry')
   const realNow = Date.now
@@ -1462,6 +1553,9 @@ async function deployedGate() {
     })
   })
   const pieces = (s) => [s, s.slice(0, 12), s.slice(-12), Buffer.from(s).toString('base64'), encodeURIComponent(s)]
+  const D = (asked, mode, deployed) => debugOn({ asked, mode, deployed })
+  check('debug commands: on in the simulator on this machine, in the live room only with DEBUG=1, and on a deployed relay in neither room without it', D(false, 'sim', false) === true && D(false, 'live', false) === false && D(false, 'sim', true) === false && D(false, 'live', true) === false && D(true, 'sim', true) === true && D(true, 'live', true) === true && D(true, 'live', false) === true)
+  check('a deployed relay started with DEBUG=1 says so in a warning', started.asked && /debug=live:on,sim:on/.test(started.out) && /WARNING: DEBUG=1 on a deployed relay/.test(started.out))
   check('a deployed relay starts on loopback, and says that it is deployed and what one visitor may have', started.asked && /deployed \(SILENTNIGHT_PROXY_SECRET is set\)/.test(started.out) && /at most 20 tickets a minute and 3 connections at a time/.test(started.out) && started.out.includes(SITE), started.out.split('\n').find((l) => /deployed/.test(l))?.slice(0, 120) ?? started.out.slice(0, 200))
   check('no line it prints holds the proxy secret or the relay key, whole or in part', started.asked && ![...pieces(SECRET), ...pieces(KEY)].some((x) => started.out.includes(x)))
   check('SIGTERM stops it cleanly: one line, exit code 0', started.code === 0 && started.signal === null && /SIGTERM: stopping\. 0 connections to close/.test(started.out), `code ${started.code}, signal ${started.signal}`)
@@ -1534,6 +1628,7 @@ coins()
 await forcedEvents()
 await schedule()
 await twoRooms()
+await hostileMessages()
 await relayFields()
 yesOrNo()
 liveSmokeGate()

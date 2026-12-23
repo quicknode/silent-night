@@ -184,7 +184,7 @@ docker exec silentnight wget -qO- http://127.0.0.1:8790/api/health
 | `ALLOWED_ORIGINS` | `https://your-site.vercel.app` | The page that may connect. Required in deployed mode: the relay does not start without it |
 | `MAX_CLIENTS` | for example `200` | How many connections the relay takes at once. The default of 16 suits one desk, not a public page. A connection costs about 0.5 MB of memory and a little CPU, never credits: a room costs the same with one page as with 200, and 200 fit the 512 MB the compose file allows |
 
-The compose file sets `RELAY_HOST=0.0.0.0` inside the container and publishes the port on the host's loopback only. The relay refuses to listen on anything but loopback unless `SILENTNIGHT_PROXY_SECRET` is set.
+The compose file sets `RELAY_HOST=0.0.0.0` inside the container and publishes the port on the host's loopback only. The relay refuses to listen on anything but loopback unless `SILENTNIGHT_PROXY_SECRET` is set. A deployed relay accepts no debug commands, in the simulator's room either: leave `DEBUG` unset.
 
 Put a reverse proxy that terminates TLS in front of it. Route only `/api/*` and `/ws`: `/api/*` only when the request carries the proxy secret, so that nothing but the Vercel middleware reaches it, and `/ws` for anyone, since the relay asks for the ticket itself. With Caddy, which fetches the certificate by itself:
 
@@ -214,7 +214,7 @@ The nested `handle` blocks matter: Caddy evaluates a bare `respond 403` before `
 
 | Variable | Value | Used |
 |---|---|---|
-| `SILENTNIGHT_API_ORIGIN` | `https://relay.example.com` | By the middleware, at run time |
+| `SILENTNIGHT_API_ORIGIN` | `https://relay.example.com` | By the middleware, at run time. It must begin with `https://`: the middleware sends the secret nowhere else and answers 503 |
 | `SILENTNIGHT_PROXY_SECRET` | The same value as on the box, marked sensitive | By the middleware, at run time |
 | `VITE_RELAY_URL` | `wss://relay.example.com/ws` | At build time: where the page opens its WebSocket, and the one outside address its Content Security Policy allows |
 | `VITE_RELAY_TICKET` | `1` | At build time: the page asks `/api/session` for a ticket before each connection |
@@ -242,7 +242,7 @@ The simulator runs a seeded synthetic market through exactly the same relay code
 
 Liquidations are staged, because a light going out is what the scene is about and a quiet market may not show one for an hour: the first house goes dark 26 to 36 seconds after the simulator starts and another every 60 to 120 seconds after that. Each one is led up to, about 12 seconds in danger and 6 seconds at the edge, so it can be seen coming, and the front row is never chosen twice running. `SIM_DIRECTOR=0` switches the staging off; houses then go dark only when the simulated price reaches them.
 
-The page shows a "Simulated market" tag. In the simulator the relay also accepts debug commands, which is how the scene is tested:
+The page shows a "Simulated market" tag. In the simulator a relay on this machine also accepts debug commands, which is how the scene is tested:
 
 ```js
 // in the browser console
@@ -257,7 +257,7 @@ __sn.state()                                             // what the scene is do
 
 `__sn.state()` reports houses by state, string nodes, flakes, rigid bodies awake and asleep, snow depth, frames per second over the last 5 seconds and recent events. `__sn.room('simulator')` and `__sn.room('mainnet')` ask for a room the way the page's own switch does, and `__sn.santa.pass()` sends Santa on his next pass now (who gets the gift is still decided by the closed profit).
 
-Set `DEBUG=1` to allow the same commands on mainnet. A command only ever acts on the room its page is in. While `DEBUG=1` is set the tag under the title reads "Test mode: forced events possible" instead of the live tag. Whatever a command forces is marked `synthetic` by the relay: its banner is headed "Test event", its ticker line starts "Test event:", and it is left out of every total ("Gone dark tonight", the 24 hour liquidation figure, trades a second and the buyers' share of them). Nothing that looks like a real liquidation can come from a command.
+Set `DEBUG=1` to allow the same commands on mainnet. A command only ever acts on the room its page is in. A deployed relay accepts them in neither room unless `DEBUG=1` is set, because there every visitor shares a room and any of them could put the lights out for all. What a command may ask for is held to a range: `usd` up to 100 million, `dist` from 0 to 10, `secs` up to an hour. While `DEBUG=1` is set the tag under the title reads "Test mode: forced events possible" instead of the live tag. Whatever a command forces is marked `synthetic` by the relay: its banner is headed "Test event", its ticker line starts "Test event:", and it is left out of every total ("Gone dark tonight", the 24 hour liquidation figure, trades a second and the buyers' share of them). Nothing that looks like a real liquidation can come from a command.
 
 ## Controls
 

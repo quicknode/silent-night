@@ -211,6 +211,14 @@ export function makeTally({ log, now = Date.now }) {
 }
 
 /** The sockets with more than `max` bytes waiting to be sent: their far end has stopped reading. */
+/**
+ * Where debug commands are accepted. They force events in a room (liquidate, bigBuy, setRisk and the
+ * rest), for tests and recordings. On this machine the simulator's room takes them and the live room
+ * takes them with DEBUG=1. A deployed relay shares each room among every visitor, so there neither room
+ * takes them unless DEBUG=1 says so.
+ */
+export const debugOn = ({ asked, mode, deployed }) => Boolean(asked) || (mode === 'sim' && !deployed)
+
 export const overBuffered = (clients, max) => [...clients].filter((c) => Number(c.bufferedAmount) > max)
 
 /**

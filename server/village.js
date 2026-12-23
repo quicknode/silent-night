@@ -66,6 +66,14 @@ export const waitText = (ms) => (ms < 1000 ? 'under a second' : `${Math.round(ms
 // The debug commands command() knows. rooms.js counts one of these, in a room where they are on, as a sign
 // of life from its sender; check.js holds this list against command() itself.
 export const DEBUG_COMMANDS = ['liquidate', 'bigBuy', 'bigSell', 'profitFill', 'lossFill', 'setRisk', 'sleep', 'arrive']
+// The most a debug command may ask for: dollars, distance from liquidation (1 = 100%), seconds. A room
+// is shared, and a figure that is no finite number would end up in what every page is sent.
+export const DEBUG_MAX = { usd: 100_000_000, dist: 10, secs: 3600 }
+// a positive finite number, cut to max; null for anything else
+const debugNum = (v, max) => {
+  const n = typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN
+  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : null
+}
 export const seedBackoffMs = (i) => Math.min(300_000, Math.round(10_000 * 30 ** (i / 4)))
 
 export function createVillage({ cfg, backend, broadcast, log, store = null, seedAttempts = 6, seedBackoff = seedBackoffMs }) {
@@ -1316,7 +1324,7 @@ export function createVillage({ cfg, backend, broadcast, log, store = null, seed
         const coin = typeof m.coin === 'string' && pxOf(m.coin) ? m.coin : 'BTC'
         const px = pxOf(coin)
         if (!px) return { ok: false, error: `no mark for ${coin} yet` }
-        const usd = Number(m.usd) > 0 ? Number(m.usd) : m.mega ? 1_500_000 + Math.random() * 4_000_000 : 300_000 + Math.random() * 600_000
+        const usd = debugNum(m.usd, DEBUG_MAX.usd) ?? (m.mega ? 1_500_000 + Math.random() * 4_000_000 : 300_000 + Math.random() * 600_000)
         const user = anon()
         const oid = `dbg-${++dbgSeq}`
         const side = m.cmd === 'bigBuy' ? 'B' : 'A'
@@ -1331,23 +1339,23 @@ export function createVillage({ cfg, backend, broadcast, log, store = null, seed
         const p = h.w.positions[0]
         const px = pxOf(p.coin) ?? p.snapPx
         const usd = Math.max(1_000, p.ntl * 0.1)
-        const pnl = (m.cmd === 'profitFill' ? 1 : -1) * (Number(m.usd) > 0 ? Number(m.usd) : usd * 0.08)
+        const pnl = (m.cmd === 'profitFill' ? 1 : -1) * (debugNum(m.usd, DEBUG_MAX.usd) ?? usd * 0.08)
         const long = p.szi > 0
         onFills([fake(h.addr, { coin: p.coin, px, usd, side: long ? 'A' : 'B', dir: long ? 'Close Long' : 'Close Short', pnl })])
         return { ok: true, id: h.id, closedPnl: round(pnl, 2) }
       }
       case 'setRisk': {
         const h = house()
-        const dist = Number(m.dist)
+        const dist = typeof m.dist === 'number' || typeof m.dist === 'string' ? Number(m.dist) : NaN
         if (!h) return { ok: false, error: 'no lit house with that id' }
-        if (!(dist >= 0)) return { ok: false, error: 'dist must be a number >= 0 (0.03 = 3% from liquidation)' }
+        if (!(dist >= 0 && dist <= DEBUG_MAX.dist) || (typeof m.dist === 'string' && !m.dist.trim())) return { ok: false, error: `dist must be a number from 0 to ${DEBUG_MAX.dist} (0.03 = 3% from liquidation)` }
         // pos (optional, simulated market only): which of the wallet's positions becomes the riskiest one
         if (backend.debug?.({ cmd: 'setRisk', addr: h.addr, dist, pos: Number.isInteger(m.pos) && m.pos >= 0 ? m.pos : undefined })) {
           // the sim moved the real liquidation price: pick it up now
           h.urgent = true
           h.fillFirst = h.fillLast = t
         } else {
-          h.forced = { dist, until: t + (Number(m.secs) > 0 ? Number(m.secs) : 30) * 1000 }
+          h.forced = { dist, until: t + (debugNum(m.secs, DEBUG_MAX.secs) ?? 30) * 1000 }
           sendHouse(h, 'refresh') // the page learns now that this distance is forced (`synthetic`), not at the next refresh
         }
         return { ok: true, id: h.id, dist }

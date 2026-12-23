@@ -12,6 +12,9 @@ import { rewrite, ipAddress } from '@vercel/edge'
  * works once, and the relay hands them out only here, so nobody reaches the rooms without coming through
  * this site. The secret never enters the page or this repository.
  *
+ * SILENTNIGHT_API_ORIGIN must begin with https://. With anything else this answers 503, as it does when a
+ * variable is missing, and sends nothing on.
+ *
  * Only /api/session is matched. The relay's /api/health is for the box itself and stays off the site.
  */
 export const config = { matcher: '/api/session' }
@@ -19,7 +22,8 @@ export const config = { matcher: '/api/session' }
 export default function middleware(request: Request) {
   const origin = process.env.SILENTNIGHT_API_ORIGIN
   const secret = process.env.SILENTNIGHT_PROXY_SECRET
-  if (!origin || !secret) return new Response(JSON.stringify({ error: 'relay proxy is not configured' }), { status: 503, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+  // the secret travels in a header: never send it to an address that is not https
+  if (!origin || !secret || !/^https:\/\//i.test(origin)) return new Response(JSON.stringify({ error: 'relay proxy is not configured' }), { status: 503, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
   const url = new URL(request.url)
   const headers = new Headers(request.headers)
   headers.delete('x-silentnight-proxy'); headers.delete('x-silentnight-client-ip')

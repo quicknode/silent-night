@@ -31,8 +31,8 @@ import { createRooms } from './rooms.js'
 import { createLiveBackend } from './live.js'
 import { createSimBackend } from './sim.js'
 import { makeCache, keptTimes } from './cache.js'
-import { readSwitch, makeAccess, makeRefusalLog, seatFree, hasNoOrigin, makeScrub, crashLine, YES, NO } from './guard.js'
-import { readHost, makeTickets, makeWindowLimiter, makeTally, makeApi, overBuffered, MIN_PROXY_SECRET, TICKET_TTL_MS } from './gate.js'
+import { readSwitch, makeAccess, makeRefusalLog, seatFree, hasNoOrigin, makeScrub, crashLine, contained, YES, NO } from './guard.js'
+import { readHost, makeTickets, makeWindowLimiter, makeTally, makeApi, overBuffered, debugOn, MIN_PROXY_SECRET, TICKET_TTL_MS } from './gate.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // Load server/.env regardless of the directory the process was started from.
@@ -57,6 +57,11 @@ const ENDPOINT = (env.HL_GRPC_ENDPOINT || '').trim()
 const TOKEN = (env.HL_GRPC_TOKEN || '').trim()
 const HAS_CREDS = Boolean(ENDPOINT && TOKEN)
 const SIM_ONLY = flag('SIM')
+// SILENTNIGHT_PROXY_SECRET set makes this a deployed relay. Its rules are further down, with the other
+// settings that open or close the relay. It is read here because what a room accepts depends on it.
+const PROXY_SECRET = (env.SILENTNIGHT_PROXY_SECRET || '').trim()
+const DEPLOYED = Boolean(PROXY_SECRET)
+const DEBUG_ASKED = flag('DEBUG')
 // LIVE_REHEARSAL=1 (tests): the live room runs on a second simulator. It spends nothing, uses no
 // credential, and the page says "Rehearsal" where it would say live. This is how the room switch is
 // tested without an endpoint.
@@ -70,7 +75,7 @@ const PORT = num('RELAY_PORT', 8790)
 const cfgFor = (MODE) => ({
   mode: MODE,
   port: PORT,
-  debug: flag('DEBUG') || MODE === 'sim', // debug commands are always on in sim
+  debug: debugOn({ asked: DEBUG_ASKED, mode: MODE, deployed: DEPLOYED }), // on in the simulator on this machine; on a deployed relay only with DEBUG=1
   idleGraceMs: num('IDLE_GRACE_MS', 60_000),
 
   // village shape
@@ -290,9 +295,8 @@ function estimateSql(c) {
 // Never let a credential reach a log line, even inside an upstream error.
 // Quicknode error bodies echo the endpoint name ("instance"), so the bare name
 // is scrubbed as well as the full host.
-// RELAY_KEY and SILENTNIGHT_PROXY_SECRET (both below) are treated the same way.
+// RELAY_KEY (below) and SILENTNIGHT_PROXY_SECRET (read above) are treated the same way.
 const RELAY_KEY_RAW = (env.RELAY_KEY || '').trim()
-const PROXY_SECRET = (env.SILENTNIGHT_PROXY_SECRET || '').trim()
 const scrub = makeScrub([TOKEN, (env.QN_SQL_API_KEY || '').trim(), ENDPOINT.replace(/:\d+$/, ''), ENDPOINT.split('.')[0], RELAY_KEY_RAW, PROXY_SECRET])
 const log = (...a) => console.log('[relay]', scrub(a.join(' ')))
 const roomLog = (room, ...a) => console.log(`[relay:${room}]`, scrub(a.join(' '))) // a room's own lines say which room
@@ -351,7 +355,6 @@ const asked = (req) => {
 // exit code 2 and a line that names the setting. No value is printed.
 // ---------------------------------------------------------------------------
 const HOST_READ = readHost(env.RELAY_HOST)
-const DEPLOYED = Boolean(PROXY_SECRET)
 const wrongSettings = []
 if (HOST_READ.error) wrongSettings.push(`RELAY_HOST is set, and ${HOST_READ.error}.`)
 if (PROXY_SECRET && PROXY_SECRET.length < MIN_PROXY_SECRET) wrongSettings.push(`SILENTNIGHT_PROXY_SECRET is shorter than ${MIN_PROXY_SECRET} characters. It is all that stands between the internet and GET /api/session: use a long random value (openssl rand -hex 32), the same one the site's proxy sends.`)
@@ -388,6 +391,21 @@ const refusedOrigin = makeRefusalLog({
 // Every other refusal of a deployed relay is counted, not written out: one line a minute with the totals,
 // and nobody is named (gate.js).
 const tally = makeTally({ log: (line) => log(line) })
+// What a client sends must never stop the relay. Each way in (a request, a handshake, a new connection,
+// a message, a disconnect) runs inside contained(): an error its code throws is counted, named in at most
+// one line a minute (what was thrown, never what was sent), and that client is dropped.
+let threwAt = -Infinity
+let threwSince = 0
+const clientThrew = (what, e) => {
+  if (DEPLOYED) tally.add(`${what}s that raised an error in the relay`)
+  threwSince++
+  const t = performance.now()
+  if (t - threwAt < 60_000) return
+  const thrown = String(e?.stack || e).split('\n').slice(0, 3).join(' | ').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 400)
+  log(`a ${what} raised an error in the relay and was dropped (${threwSince} since the last line like this): ${thrown}`)
+  threwAt = t
+  threwSince = 0
+}
 const TICKET_REFUSED = { shape: 'upgrades with a ticket that is not one', signature: 'upgrades with a ticket this relay did not sign', expired: 'upgrades with an expired ticket', used: 'upgrades with a ticket that was used before' }
 // Half the sockets are held back for pages with an allowed Origin: programs that send no Origin (scripts,
 // with the key or without) share the other half, so they cannot fill the relay and lock the page out.
@@ -434,14 +452,28 @@ function mayConnect(req) {
 const STARTED = Date.now()
 let stopping = false
 const health = () => ({ ok: !stopping, ...(stopping ? { stopping: true } : {}), uptimeS: Math.round((Date.now() - STARTED) / 1000), deployed: DEPLOYED, clients: wss.clients.size, maxClients: MAX_CLIENTS, rooms: rooms.health() })
-const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 15_000, keepAliveTimeout: 2_000, connectionsCheckingInterval: 5_000 }, makeApi({ secret: PROXY_SECRET, tickets, sessions, healthAsks, tally, health }))
+const api = makeApi({ secret: PROXY_SECRET, tickets, sessions, healthAsks, tally, health })
+const answerApi = contained(api, (e, _req, res) => {
+  clientThrew('request', e)
+  if (res.writableEnded) return
+  if (res.headersSent) return void res.end()
+  res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', connection: 'close' })
+  res.end('{"error":"internal"}')
+})
+const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 15_000, keepAliveTimeout: 2_000, connectionsCheckingInterval: 5_000 }, answerApi)
 const wss = new WebSocketServer({
   server,
   perMessageDeflate: true, // the feed is repetitive JSON
   maxPayload: 4096, // clients only ever send tiny commands
   // the request's own headers are read, not the one value the library picks out of them
   verifyClient: ({ req }, done) => {
-    const refused = mayConnect(req)
+    // a handshake the code did not expect is refused with 500, never thrown past this point
+    let refused = 500
+    try {
+      refused = mayConnect(req)
+    } catch (e) {
+      clientThrew('handshake', e)
+    }
     done(!refused, refused || undefined, undefined, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   },
 })
@@ -504,7 +536,7 @@ function buildRoom(mode, { broadcast, log: rlog, seedBackoff }) {
 
 const rooms = createRooms({ modes: MODES, liveOff: LIVE_OFF, build: buildRoom, log: roomLog, scrub, startCap: START_CAP, startStore: START_STORE, silenceMs: SILENCE_MS })
 
-wss.on('connection', (ws, req) => {
+wss.on('connection', contained((ws, req) => {
   // The page may say which room it wants as it connects (ws://host:port/?mode=sim), so that a visitor who
   // chose the simulator last time does not start the live room, which is paid, only to leave it at once.
   // Anything but "live" or "sim" is ignored. A client without an Origin gets the simulator whatever it asks.
@@ -521,7 +553,7 @@ wss.on('connection', (ws, req) => {
   // The window slides: at most MSG_PER_SEC messages in any one second,
   // measured on a clock that never jumps.
   const stamps = []
-  ws.on('message', (raw) => {
+  ws.on('message', contained((raw) => {
     const t = performance.now()
     while (stamps.length && t - stamps[0] >= 1000) stamps.shift()
     if (stamps.length >= MSG_PER_SEC) return void ws.close(1008, 'too many messages')
@@ -533,10 +565,16 @@ wss.on('connection', (ws, req) => {
       return
     }
     rooms.message(ws, m)
-  })
+  }, (e) => {
+    clientThrew('message', e)
+    ws.close(1011, 'error')
+  }))
   ws.on('error', () => {})
-  ws.on('close', () => rooms.close(ws))
-})
+  ws.on('close', contained(() => rooms.close(ws), (e) => clientThrew('disconnect', e)))
+}, (e, ws) => {
+  clientThrew('connection', e)
+  ws.terminate()
+}))
 
 wss.on('listening', () => {
   const cfg = cfgFor(MODES[0])
@@ -580,6 +618,7 @@ wss.on('listening', () => {
   if (DEPLOYED) {
     log(`deployed (SILENTNIGHT_PROXY_SECRET is set): a WebSocket needs a ticket from GET /api/session, which answers only the site's proxy. One visitor gets at most ${SESSION_PER_MIN} tickets a minute and ${CONNS_PER_VISITOR} connections at a time. Refusals are counted and printed once a minute; nobody is named`)
     if (!HOST_READ.loopback) log(`listening on ${HOST}, which other machines can reach: publish this port to the reverse proxy only, never to the internet`)
+    log(DEBUG_ASKED ? 'WARNING: DEBUG=1 on a deployed relay: any visitor can force events in the room they are in. For tests only' : 'debug commands are off in both rooms: on a deployed relay every visitor shares a room (DEBUG=1 turns them on, for tests)')
   }
   if (RELAY_KEY_RAW && !RELAY_KEY) log('WARNING: RELAY_KEY is shorter than 16 characters and is ignored')
   log(`a client that sends no Origin header (a script) gets the simulator only${MODES.includes('live') ? (RELAY_KEY ? ', or the live room too when it presents RELAY_KEY' : '; set RELAY_KEY to let one use the live room') : ''}`)

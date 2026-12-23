@@ -136,7 +136,12 @@ instead of cold starting.
 - Everything that is metered belongs to the live room: the lookup limits of `watch`, the
   retry ladders and the TP/SL snapshot budget. A `watch` in the sim room never calls out.
 - Debug commands act on the room the connection is in and can never reach the other one.
-  They are always accepted in the sim room, and in the live room only with `DEBUG=1`.
+  A relay on this machine always accepts them in the sim room, and in the live room only
+  with `DEBUG=1`. A deployed relay accepts them in neither room without `DEBUG=1`: there
+  every visitor shares a room.
+- No message stops the relay. A value of the wrong kind is refused or ignored, and a message
+  that makes the relay's own code throw closes that connection with code 1011 while the
+  relay runs on. It logs what was thrown, at most one line a minute, never what was sent.
 - `session` is the room's id for the life of the relay process. It does not change when
   the room's village stops and starts again; it does change when the relay is restarted.
 
@@ -344,8 +349,8 @@ A client that sent no `Origin` header and no key, on a relay with both rooms:
   that receives a `hello` with no `session`, or with a `mode` it does not know, must not
   present anything from that relay as live.
 - `phase`: `"seeding"`, `"discovering"` or `"ready"`.
-- `config.debug`: `true` when debug commands are accepted in this room (always in sim,
-  `DEBUG=1` in live). A front end in the live room must then say that what is on screen
+- `config.debug`: `true` when debug commands are accepted in this room (in sim on a relay
+  that is not deployed, and in either room with `DEBUG=1`). A front end in the live room must then say that what is on screen
   may have been forced.
 - `config.rehearsal`: `true` when the live room is running on the simulator
   (`LIVE_REHEARSAL=1`, a test setting). A front end must say so and must not call it
@@ -815,9 +820,9 @@ village. The house goes dark or asleep and a new wallet moves in after `darkMs` 
 |---|---|
 | `{"cmd":"liquidate","id":4}` | Liquidate house 4: one `liq` per open position, each with that position's own coin and value (the last one fatal), `tape` for those of `flakeUsd` or more, `house` `liquidated`, then `arrival` after `darkMs`. |
 | `{"cmd":"liquidate","far":12}` | Liquidate far light 12: `liq` with `farIdx`, `far` `dark`, later a new `far`. |
-| `{"cmd":"bigBuy"}` / `{"cmd":"bigSell"}` | A large print: `tape`. Optional `coin` (default `"BTC"`), `usd`, `mega: true`. |
+| `{"cmd":"bigBuy"}` / `{"cmd":"bigSell"}` | A large print: `tape`. Optional `coin` (default `"BTC"`), `usd` (cut to 100 million; anything that is no positive finite number gets the usual size), `mega: true`. |
 | `{"cmd":"profitFill","id":4}` / `{"cmd":"lossFill","id":4}` | House 4 closes a tenth of its largest position: `fill` with positive or negative `closedPnl`. Optional `usd` sets the PnL. |
-| `{"cmd":"setRisk","id":4,"dist":0.02}` | Put house 4 at 2% from liquidation: `risk` and `house`. In live mode the override lasts `secs` (default 30). In sim the wallet's liquidation price really moves, so it may then be liquidated for real. Sim only: `"pos":1` makes the wallet's second position the riskiest one (a test for the `refresh` that follows). |
+| `{"cmd":"setRisk","id":4,"dist":0.02}` | Put house 4 at 2% from liquidation: `risk` and `house`. `dist` is a number from 0 to 10, or the command is refused. In live mode the override lasts `secs` (default 30, at most 3600). In sim the wallet's liquidation price really moves, so it may then be liquidated for real. Sim only: `"pos":1` makes the wallet's second position the riskiest one (a test for the `refresh` that follows). |
 | `{"cmd":"sleep","id":4}` | House 4 closes everything: `house` `closed`, then `arrival` after `asleepMs`. |
 | `{"cmd":"arrive","id":4}` | Replace a dark, asleep or empty house now, without waiting. |
 
